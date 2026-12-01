@@ -94,6 +94,8 @@ python -m pip install -e ".[dev]"
 Copy-Item .env.example .env
 ```
 
+On a slow connection pip may report "Could not find a version that satisfies the requirement" even though the package exists. Retry with `python -m pip install --timeout 120 --retries 5 -e ".[dev]"`.
+
 Edit `.env` and set `LLM_API_KEY` to your [OpenRouter](https://openrouter.ai/keys) key. It is optional: without a key the app uses the rule-based report. If PowerShell refuses to activate the virtual environment, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` first.
 
 ### Configuration (`.env`)
