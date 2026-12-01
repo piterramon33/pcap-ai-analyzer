@@ -52,28 +52,9 @@ La captura del informe completo, al principio del README, se hizo sin clave de L
 
 ## Arquitectura
 
-```mermaid
-flowchart LR
-    U["Navegador"] -->|"POST /analyze (.pcap / .pcapng)"| MW
-    subgraph server["Servidor FastAPI"]
-        MW["BodySizeLimitMiddleware<br/>413 si supera el l#237;mite"] --> UP["save_upload<br/>extensi#243;n + magic bytes<br/>copia con tope"]
-        UP --> TMP[("archivo temporal")]
-        TMP --> P["parser.iter_packets<br/>Scapy RawPcapReader<br/>+ cabeceras y DNS con struct"]
-        P --> M["metrics<br/>una pasada en streaming"]
-        P --> D["dns_rules<br/>3 reglas con umbrales"]
-        M --> R["resultado agregado"]
-        D --> R
-        R -.->|"se borra (finally)"| TMP
-        R --> S["build_llm_summary<br/>solo JSON agregado<br/>dominios limpios y truncados"]
-        S --> L{"LLM_API_KEY?"}
-        L -->|"s#237;"| LLM["API compatible con OpenAI<br/>(OpenRouter)"]
-        L -->|"no o error"| RB["informe por reglas"]
-        LLM --> C["parse + control de<br/>afirmaciones categ#243;ricas"]
-        C --> V["Jinja2 con autoescape<br/>+ Chart.js local"]
-        RB --> V
-    end
-    V -->|"HTML"| U
-```
+<p align="center"><img src="docs/architecture.es.svg" alt="Diagrama de arquitectura: subida, parser, métricas, reglas de DNS, resumen para el LLM e informe" width="620"></p>
+
+Fuente editable del diagrama (Mermaid): [`docs/architecture.es.mmd`](docs/architecture.es.mmd).
 
 El análisis corre en un *threadpool* para no bloquear el *event loop*. El archivo se borra **antes** de llamar al LLM, porque el informe solo usa el resumen.
 
@@ -250,7 +231,7 @@ pcap-ai-analyzer/
 │   ├── generate_synthetic_pcap.py
 │   └── benchmark_parser.py
 ├── tests/
-├── docs/                  # capturas de pantalla
+├── docs/                  # capturas de pantalla y diagrama (SVG + fuente Mermaid)
 ├── .env.example
 └── pyproject.toml
 ```

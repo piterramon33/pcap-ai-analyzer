@@ -1,0 +1,20 @@
+flowchart TB
+    U["Navegador"] -->|"POST /analyze (.pcap / .pcapng)"| MW
+    subgraph server["Servidor FastAPI"]
+        MW["BodySizeLimitMiddleware<br/>413 si supera el límite"] --> UP["save_upload<br/>extensión + magic bytes<br/>copia con tope"]
+        UP --> TMP[("archivo temporal")]
+        TMP --> P["parser.iter_packets<br/>Scapy RawPcapReader<br/>cabeceras y DNS con struct"]
+        P --> M["metrics<br/>una pasada en streaming"]
+        P --> D["dns_rules<br/>3 reglas con umbrales"]
+        M --> R["resultado agregado"]
+        D --> R
+        R -.->|"se borra (finally)"| TMP
+        R --> S["build_llm_summary<br/>solo JSON agregado<br/>dominios limpios y truncados"]
+        S --> L{"LLM_API_KEY?"}
+        L -->|"sí"| LLM["API compatible con OpenAI<br/>(OpenRouter)"]
+        L -->|"no o error"| RB["informe por reglas"]
+        LLM --> C["parse + control de<br/>afirmaciones categóricas"]
+        C --> V["Jinja2 con autoescape<br/>y Chart.js local"]
+        RB --> V
+    end
+    V -->|"HTML"| U

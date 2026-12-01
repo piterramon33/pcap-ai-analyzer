@@ -39,28 +39,9 @@ The full-report screenshot at the top was taken without an LLM key, so it shows 
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    U["Browser"] -->|"POST /analyze (.pcap / .pcapng)"| MW
-    subgraph server["FastAPI server"]
-        MW["BodySizeLimitMiddleware<br/>413 if over the limit"] --> UP["save_upload<br/>extension + magic bytes<br/>capped copy"]
-        UP --> TMP[("temp file")]
-        TMP --> P["parser.iter_packets<br/>Scapy RawPcapReader<br/>+ headers and DNS via struct"]
-        P --> M["metrics<br/>single streaming pass"]
-        P --> D["dns_rules<br/>3 threshold rules"]
-        M --> R["aggregated result"]
-        D --> R
-        R -.->|"deleted (finally)"| TMP
-        R --> S["build_llm_summary<br/>aggregated JSON only<br/>domains cleaned and truncated"]
-        S --> L{"LLM_API_KEY?"}
-        L -->|"yes"| LLM["OpenAI-compatible API<br/>(OpenRouter)"]
-        L -->|"no or error"| RB["rule-based report"]
-        LLM --> C["parse + check for<br/>categorical claims"]
-        C --> V["Jinja2 with autoescape<br/>+ local Chart.js"]
-        RB --> V
-    end
-    V -->|"HTML"| U
-```
+<p align="center"><img src="docs/architecture.en.svg" alt="Architecture diagram: upload, parser, metrics, DNS rules, LLM summary and report" width="620"></p>
+
+Editable diagram source (Mermaid): [`docs/architecture.en.mmd`](docs/architecture.en.mmd).
 
 The analysis runs in a threadpool so it does not block the event loop. The uploaded file is deleted **before** the LLM call, since the report only needs the summary.
 
@@ -237,7 +218,7 @@ pcap-ai-analyzer/
 │   ├── generate_synthetic_pcap.py
 │   └── benchmark_parser.py
 ├── tests/
-├── docs/                  # screenshots
+├── docs/                  # screenshots and diagram (SVG + Mermaid source)
 ├── .env.example
 └── pyproject.toml
 ```
