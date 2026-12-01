@@ -94,7 +94,7 @@ python -m pip install -e ".[dev]"
 Copy-Item .env.example .env
 ```
 
-On a slow connection pip may report "Could not find a version that satisfies the requirement" even though the package exists. Retry with `python -m pip install --timeout 120 --retries 5 -e ".[dev]"`.
+On a slow connection pip may report "Could not find a version that satisfies the requirement" even though the package exists: it is usually a network timeout, not a project problem. If it happens, retry later or, if you have [uv](https://docs.astral.sh/uv/), install with `uv pip install -e ".[dev]"`.
 
 Edit `.env` and set `LLM_API_KEY` to your [OpenRouter](https://openrouter.ai/keys) key. It is optional: without a key the app uses the rule-based report. If PowerShell refuses to activate the virtual environment, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` first.
 
