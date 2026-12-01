@@ -56,7 +56,7 @@ La captura del informe completo, al principio del README, se hizo sin clave de L
 flowchart LR
     U["Navegador"] -->|"POST /analyze (.pcap / .pcapng)"| MW
     subgraph server["Servidor FastAPI"]
-        MW["BodySizeLimitMiddleware<br/>413 si supera el límite"] --> UP["save_upload<br/>extensión + magic bytes<br/>copia con tope"]
+        MW["BodySizeLimitMiddleware<br/>413 si supera el l#237;mite"] --> UP["save_upload<br/>extensi#243;n + magic bytes<br/>copia con tope"]
         UP --> TMP[("archivo temporal")]
         TMP --> P["parser.iter_packets<br/>Scapy RawPcapReader<br/>+ cabeceras y DNS con struct"]
         P --> M["metrics<br/>una pasada en streaming"]
@@ -66,9 +66,9 @@ flowchart LR
         R -.->|"se borra (finally)"| TMP
         R --> S["build_llm_summary<br/>solo JSON agregado<br/>dominios limpios y truncados"]
         S --> L{"LLM_API_KEY?"}
-        L -->|"sí"| LLM["API compatible con OpenAI<br/>(OpenRouter)"]
+        L -->|"s#237;"| LLM["API compatible con OpenAI<br/>(OpenRouter)"]
         L -->|"no o error"| RB["informe por reglas"]
-        LLM --> C["parse + control de<br/>afirmaciones categóricas"]
+        LLM --> C["parse + control de<br/>afirmaciones categ#243;ricas"]
         C --> V["Jinja2 con autoescape<br/>+ Chart.js local"]
         RB --> V
     end
