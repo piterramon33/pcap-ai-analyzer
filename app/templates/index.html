@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card upload-card">
+  <h1>Analizar una captura de red</h1>
+  <p class="muted">Subí un archivo <code>.pcap</code> o <code>.pcapng</code> de hasta {{ max_mb }} MB.
+    El archivo se procesa en el servidor y se borra apenas termina el análisis.</p>
+
+  {% if error %}
+  <div class="alert alert-error" role="alert">{{ error }}</div>
+  {% endif %}
+
+  <form id="upload-form" action="{{ url_for('analyze_form') }}" method="post" enctype="multipart/form-data" data-max-bytes="{{ max_bytes }}">
+    <label class="dropzone" for="file" id="dropzone">
+      <input id="file" name="file" type="file" accept=".pcap,.pcapng" required class="visually-hidden">
+      <svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="dropzone-text"><strong>Elegí un archivo</strong> o arrastralo acá</span>
+      <span class="dropzone-file" id="file-name"></span>
+    </label>
+    <p class="alert alert-error hidden" id="client-error" role="alert"></p>
+    <button class="btn" type="submit" id="submit-btn">Analizar</button>
+    <p class="muted small hidden" id="working">Analizando… con archivos grandes puede tardar unos segundos.</p>
+  </form>
+
+  <div class="llm-status {{ 'on' if llm_enabled else 'off' }}">
+    {% if llm_enabled %}
+      Informe con LLM activado (modelo <code>{{ llm_model }}</code>). Al modelo solo se le envía un resumen agregado en JSON.
+    {% else %}
+      Sin clave de LLM: el informe se arma con reglas fijas. Configurá <code>LLM_API_KEY</code> en <code>.env</code> para activarlo.
+    {% endif %}
+  </div>
+</section>
+
+<section class="card narrow">
+  <h2>Qué calcula</h2>
+  <ul class="features">
+    <li><strong>Tráfico:</strong> paquetes, duración, distribución por protocolo y picos por segundo.</li>
+    <li><strong>Quién habla con quién:</strong> top 10 IP por bytes y top 10 conexiones.</li>
+    <li><strong>DNS:</strong> consultas más frecuentes y tres reglas explicadas: dominios muy largos, alta tasa de NXDOMAIN y ráfagas a un mismo dominio.</li>
+    <li><strong>Informe:</strong> hallazgos con severidad y un próximo paso de verificación, en lenguaje prudente.</li>
+  </ul>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    const form = document.getElementById("upload-form");
+    const input = document.getElementById("file");
+    const nameEl = document.getElementById("file-name");
+    const err = document.getElementById("client-error");
+    const maxBytes = Number(form.dataset.maxBytes);
+    const zone = document.getElementById("dropzone");
+    const showName = () => {
+      nameEl.textContent = input.files[0] ? input.files[0].name : "";
+      err.classList.add("hidden");
+    };
+    input.addEventListener("change", showName);
+    ["dragenter", "dragover"].forEach((t) => zone.addEventListener(t, (e) => { e.preventDefault(); zone.classList.add("dragging"); }));
+    ["dragleave", "drop"].forEach((t) => zone.addEventListener(t, () => zone.classList.remove("dragging")));
+    zone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      if (e.dataTransfer.files.length) { input.files = e.dataTransfer.files; showName(); }
+    });
+    form.addEventListener("submit", (ev) => {
+      const f = input.files[0];
+      if (f && f.size > maxBytes) {
+        ev.preventDefault();
+        err.textContent = "El archivo supera el límite de " + Math.round(maxBytes / 1048576) + " MB.";
+        err.classList.remove("hidden");
+        return;
+      }
+      document.getElementById("submit-btn").disabled = true;
+      document.getElementById("working").classList.remove("hidden");
+    });
+  })();
+</script>
+{% endblock %}

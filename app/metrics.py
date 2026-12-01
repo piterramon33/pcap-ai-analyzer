@@ -125,7 +125,9 @@ class MetricsAccumulator:
                     by += b
             series.append({"t": offset, "packets": pk, "bytes": by})
 
-        top = sorted(self.per_second.items(), key=lambda kv: (-kv[1][1], kv[0]))[:TOP_PEAKS]
+        # Solo cuentan como picos los segundos por encima del promedio.
+        above = [kv for kv in self.per_second.items() if kv[1][1] > avg]
+        top = sorted(above, key=lambda kv: (-kv[1][1], kv[0]))[:TOP_PEAKS]
         peaks = [
             {
                 "second": sec - start,

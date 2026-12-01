@@ -17,6 +17,9 @@ venv/
 build/
 dist/
 
+# Artefactos de herramientas de prueba de navegador
+.playwright-mcp/
+
 # Editores / SO
 .vscode/
 .idea/

@@ -1,0 +1,161 @@
+{% extends "base.html" %}
+{% block title %}{{ r.file.name }} · PCAP AI Analyzer{% endblock %}
+{% block content %}
+{% set cap = r.capture %}
+<div class="report-head">
+  <div>
+    <h1>{{ r.file.name }}</h1>
+    <p class="muted">{{ r.file.format | upper }} · {{ r.file.size_bytes | human_bytes }} · analizado en {{ r.processing_seconds }} s · el archivo ya fue borrado del servidor</p>
+  </div>
+  <a class="btn btn-ghost" href="{{ url_for('index') }}">Analizar otra captura</a>
+</div>
+
+{% if r.partial %}
+<div class="alert alert-warn">Se alcanzó el tope de paquetes por análisis: las métricas son parciales.</div>
+{% endif %}
+
+<section class="stats">
+  <div class="stat"><span class="stat-label">Paquetes</span><span class="stat-value">{{ cap.packets | thousands }}</span></div>
+  <div class="stat"><span class="stat-label">Bytes</span><span class="stat-value">{{ cap.bytes | human_bytes }}</span></div>
+  <div class="stat"><span class="stat-label">Duración</span><span class="stat-value">{{ cap.duration_seconds | duration }}</span></div>
+  <div class="stat"><span class="stat-label">Consultas DNS</span><span class="stat-value">{{ r.dns.queries | thousands }}</span></div>
+  <div class="stat"><span class="stat-label">Hallazgos DNS</span><span class="stat-value">{{ r.dns_findings | length }}</span></div>
+</section>
+<p class="muted small">Desde {{ cap.start | ts }} hasta {{ cap.end | ts }} (UTC)</p>
+
+{% set rep = r.report %}
+<section class="card report">
+  <div class="card-head">
+    <h2>Informe</h2>
+    {% if rep.source == "llm" %}
+      <span class="badge badge-info">Generado por LLM · {{ rep.model }}</span>
+    {% else %}
+      <span class="badge badge-neutral">Basado en reglas</span>
+    {% endif %}
+  </div>
+  {% if rep.error %}<div class="alert alert-info">{{ rep.error }}</div>{% endif %}
+  {% if rep.warning %}<div class="alert alert-warn">{{ rep.warning }}</div>{% endif %}
+  <p class="lead">{{ rep.resumen }}</p>
+  {% if rep.hallazgos %}
+  <div class="findings">
+    {% for h in rep.hallazgos %}
+    <article class="finding sev-{{ h.severidad }}">
+      <header><span class="sev sev-{{ h.severidad }}">{{ h.severidad }}</span><h3>{{ h.titulo }}</h3></header>
+      <p><strong>Evidencia:</strong> {{ h.evidencia }}</p>
+      <p><strong>Próximo paso:</strong> {{ h.proximo_paso }}</p>
+    </article>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <p class="muted small"><strong>Limitaciones:</strong> {{ rep.limitaciones }}</p>
+  <p class="muted small">Los hallazgos son posibles anomalías y requieren verificación. Esta herramienta no confirma malware.</p>
+</section>
+
+<section class="grid-2">
+  <div class="card">
+    <h2>Distribución por protocolo</h2>
+    <div class="chart-box chart-small"><canvas id="protocolChart" aria-label="Gráfico de protocolos por paquetes" role="img"></canvas></div>
+    <table>
+      <thead><tr><th>Protocolo</th><th class="num">Paquetes</th><th class="num">%</th><th class="num">Bytes</th></tr></thead>
+      <tbody>
+      {% for p in r.protocols %}
+        <tr><td>{{ p.protocol }}</td><td class="num">{{ p.packets | thousands }}</td><td class="num">{{ p.percent_packets | dec1 }}</td><td class="num">{{ p.bytes | human_bytes }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Tráfico en el tiempo</h2>
+    <p class="muted small">Bytes por {{ "segundo" if r.traffic.bucket_seconds == 1 else r.traffic.bucket_seconds ~ " segundos" }} · promedio {{ r.traffic.avg_bytes_per_second | human_bytes }}/s</p>
+    <div class="chart-box"><canvas id="trafficChart" aria-label="Gráfico de bytes por segundo" role="img"></canvas></div>
+    <h3>Picos</h3>
+    <table>
+      <thead><tr><th>Segundo</th><th>Hora (UTC)</th><th class="num">Paquetes</th><th class="num">Bytes</th><th class="num">× promedio</th></tr></thead>
+      <tbody>
+      {% for p in r.traffic.peaks %}
+        <tr><td>{{ p.second }}</td><td>{{ p.timestamp[11:19] }}</td><td class="num">{{ p.packets | thousands }}</td><td class="num">{{ p.bytes | human_bytes }}</td><td class="num">{{ p.ratio_to_avg | dec1 }}</td></tr>
+      {% else %}<tr><td colspan="5" class="muted">Ningún segundo supera el promedio.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="grid-2">
+  <div class="card">
+    <h2>Top 10 IP por bytes</h2>
+    <table>
+      <thead><tr><th>IP</th><th class="num">Enviados</th><th class="num">Recibidos</th><th class="num">Total</th></tr></thead>
+      <tbody>
+      {% for t in r.top_ips %}
+        <tr><td class="mono">{{ t.ip }}</td><td class="num">{{ t.bytes_sent | human_bytes }}</td><td class="num">{{ t.bytes_received | human_bytes }}</td><td class="num">{{ t.bytes_total | human_bytes }}</td></tr>
+      {% else %}<tr><td colspan="4" class="muted">Sin tráfico IP.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Top 10 conexiones</h2>
+    <table>
+      <thead><tr><th>Proto</th><th>Origen</th><th>Destino</th><th class="num">Paq.</th><th class="num">Bytes</th></tr></thead>
+      <tbody>
+      {% for c in r.top_connections %}
+        <tr>
+          <td>{{ c.protocol }}</td>
+          <td class="mono">{{ c.src }}{% if c.sport is not none %}:{{ c.sport }}{% endif %}</td>
+          <td class="mono">{{ c.dst }}{% if c.dport is not none %}:{{ c.dport }}{% endif %}</td>
+          <td class="num">{{ c.packets | thousands }}</td><td class="num">{{ c.bytes | human_bytes }}</td>
+        </tr>
+      {% else %}<tr><td colspan="5" class="muted">Sin conexiones IP.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="grid-2">
+  <div class="card">
+    <h2>Consultas DNS más frecuentes</h2>
+    <p class="muted small">{{ r.dns.queries | thousands }} consultas · {{ r.dns.responses | thousands }} respuestas · {{ r.dns.nxdomain | thousands }} NXDOMAIN · {{ r.dns.unique_names | thousands }} nombres únicos</p>
+    <table>
+      <thead><tr><th>Nombre</th><th class="num">Consultas</th></tr></thead>
+      <tbody>
+      {% for q in r.dns.top_queries %}
+        <tr><td class="mono wrap">{{ q.name | truncate(90, true, "…") }}</td><td class="num">{{ q.count }}</td></tr>
+      {% else %}<tr><td colspan="2" class="muted">No se vieron consultas DNS (UDP/TCP 53).</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Reglas de DNS</h2>
+    {% for rule in r.dns_rules %}
+      {% set hits = r.dns_findings | selectattr("rule", "equalto", rule.id) | list %}
+      <div class="rule">
+        <div class="rule-head"><h3>{{ rule.name }}</h3>
+          {% if hits %}<span class="badge badge-warn">{{ hits | length }} hallazgo{{ "s" if hits | length > 1 }}</span>{% else %}<span class="badge badge-ok">Sin hallazgos</span>{% endif %}
+        </div>
+        <p class="muted small">{{ rule.explanation }}</p>
+        {% for f in hits %}
+          <details class="rule-hit">
+            <summary><span class="sev sev-{{ f.severity }}">{{ f.severity }}</span> {{ f.title }}</summary>
+            <dl>
+              {% for k, v in f.evidence.items() %}
+                <dt>{{ k }}</dt>
+                <dd class="mono wrap">{% if v is iterable and v is not string %}{{ v | join(", ") | truncate(400, true, "…") }}{% else %}{{ v }}{% endif %}</dd>
+              {% endfor %}
+            </dl>
+          </details>
+        {% endfor %}
+      </div>
+    {% endfor %}
+  </div>
+</section>
+
+<script type="application/json" id="chart-data">{{ chart_data | tojson }}</script>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', path='vendor/chart.umd.min.js') }}"></script>
+<script src="{{ url_for('static', path='charts.js') }}"></script>
+{% endblock %}

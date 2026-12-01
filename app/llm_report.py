@@ -235,9 +235,13 @@ def find_unhedged_claims(report: dict) -> list[str]:
 def _fmt_bytes(n: float) -> str:
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024 or unit == "GB":
-            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}".replace(".", ",")
         n /= 1024
-    return f"{n:.1f} GB"
+    return f"{n:.1f} GB".replace(".", ",")
+
+
+def _fmt_num(x: float) -> str:
+    return f"{x:.1f}".rstrip("0").rstrip(".").replace(".", ",")
 
 
 def _evidence_text(finding: dict) -> str:
@@ -256,7 +260,7 @@ def _evidence_text(finding: dict) -> str:
         )
     if rule == "query_burst":
         return (
-            f"{ev['queries_in_window']} consultas a {ev['base_domain']} en {ev['window_seconds']:g} s, "
+            f"{ev['queries_in_window']} consultas a {ev['base_domain']} en {_fmt_num(ev['window_seconds'])} s, "
             f"{ev['distinct_names_in_window']} nombres distintos ({ev['unique_ratio']:.0%}), desde "
             f"{', '.join(ev['clients'])}."
         )
@@ -282,7 +286,7 @@ def build_rule_based_report(result: dict) -> dict:
                 "titulo": f"Pico de tráfico en el segundo {p['second']} de la captura",
                 "severidad": "baja",
                 "evidencia": (
-                    f"{_fmt_bytes(p['bytes'])} en un segundo, {p['ratio_to_avg']:g} veces el promedio "
+                    f"{_fmt_bytes(p['bytes'])} en un segundo, {_fmt_num(p['ratio_to_avg'])} veces el promedio "
                     f"({_fmt_bytes(result['traffic']['avg_bytes_per_second'])}/s)."
                 ),
                 "proximo_paso": NEXT_STEPS["traffic_peak"],
@@ -293,7 +297,7 @@ def build_rule_based_report(result: dict) -> dict:
     packets = f"{cap['packets']:,}".replace(",", ".")
     resumen = (
         f"La captura tiene {packets} paquetes ({_fmt_bytes(cap['bytes'])}) en "
-        f"{cap['duration_seconds']:g} segundos; el protocolo más frecuente es {top_proto}. "
+        f"{_fmt_num(cap['duration_seconds'])} segundos; el protocolo más frecuente es {top_proto}. "
         + (
             f"Las reglas automáticas marcaron {n} punto(s) a revisar; son posibles anomalías que requieren verificación."
             if n

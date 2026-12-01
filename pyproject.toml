@@ -26,7 +26,7 @@ dev = ["pytest>=8", "httpx>=0.27"]
 include = ["app*"]
 
 [tool.setuptools.package-data]
-app = ["templates/*.html", "static/*"]
+app = ["templates/*.html", "static/*.css", "static/*.js", "static/vendor/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

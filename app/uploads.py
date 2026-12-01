@@ -12,6 +12,7 @@ Defensas, en orden:
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import tempfile
@@ -85,29 +86,40 @@ class BodySizeLimitMiddleware:
         max_bytes = self.max_bytes_getter() + MULTIPART_OVERHEAD
         headers = {k.lower(): v for k, v in scope.get("headers", [])}
         raw_length = headers.get(b"content-length")
+        as_html = scope["path"] == "/analyze"
         if raw_length is None:
-            await _reject(send, 411, "Falta el encabezado Content-Length.")
+            await _reject(send, 411, "Falta el encabezado Content-Length.", as_html)
             return
         try:
             length = int(raw_length)
         except ValueError:
-            await _reject(send, 400, "Content-Length inválido.")
+            await _reject(send, 400, "Content-Length inválido.", as_html)
             return
         if length > max_bytes:
             limit_mb = self.max_bytes_getter() // (1024 * 1024)
-            await _reject(send, 413, f"El archivo supera el límite de {limit_mb} MB.")
+            await _reject(send, 413, f"El archivo supera el límite de {limit_mb} MB.", as_html)
             return
         await self.app(scope, receive, send)
 
 
-async def _reject(send, status: int, message: str) -> None:
-    body = json.dumps({"detail": message}, ensure_ascii=False).encode("utf-8")
+async def _reject(send, status: int, message: str, as_html: bool = False) -> None:
+    if as_html:
+        body = (
+            '<!doctype html><html lang="es"><meta charset="utf-8"><title>Error</title>'
+            '<body style="font-family:system-ui;max-width:40rem;margin:3rem auto;padding:0 1rem">'
+            f"<h1>No se pudo analizar el archivo</h1><p>{html.escape(message)}</p>"
+            '<p><a href="/">Volver</a></p></body></html>'
+        ).encode("utf-8")
+        content_type = b"text/html; charset=utf-8"
+    else:
+        body = json.dumps({"detail": message}, ensure_ascii=False).encode("utf-8")
+        content_type = b"application/json; charset=utf-8"
     await send(
         {
             "type": "http.response.start",
             "status": status,
             "headers": [
-                (b"content-type", b"application/json; charset=utf-8"),
+                (b"content-type", content_type),
                 (b"content-length", str(len(body)).encode()),
                 (b"connection", b"close"),
             ],
