@@ -17,7 +17,7 @@ class Settings(BaseSettings):
 
     llm_api_key: str = ""
     llm_base_url: str = "https://openrouter.ai/api/v1"
-    llm_model: str = "openai/gpt-4o-mini"
+    llm_model: str = "anthropic/claude-haiku-5.5"
     llm_timeout_seconds: float = 60.0
 
     max_upload_mb: int = 100
