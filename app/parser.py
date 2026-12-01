@@ -202,16 +202,24 @@ def decode_packet(data: bytes, linktype: int, ts: float, wirelen: int) -> Packet
 def iter_packets(path: str | Path, max_packets: int | None = None) -> Iterator[PacketRecord]:
     """Itera los paquetes de una captura sin cargarla entera en memoria."""
     path = Path(path)
-    with path.open("rb") as fh:
-        fmt = detect_format(fh.read(4))
-    if fmt is None:
-        raise CaptureFormatError("El archivo no tiene la firma de un .pcap ni de un .pcapng.")
-
+    # Abrimos el archivo nosotros y le pasamos el objeto a Scapy: si Scapy falla
+    # al reconocer el formato no cierra lo que abrió, y en Windows un handle
+    # abierto impide borrar el archivo subido.
+    fh = path.open("rb")
     try:
-        reader = RawPcapReader(str(path))
-    except (Scapy_Exception, EOFError, OSError) as exc:
-        raise CaptureFormatError(f"No se pudo leer la captura: {exc}") from exc
+        if detect_format(fh.read(4)) is None:
+            raise CaptureFormatError("El archivo no tiene la firma de un .pcap ni de un .pcapng.")
+        fh.seek(0)
+        try:
+            reader = RawPcapReader(fh)
+        except (Scapy_Exception, EOFError, OSError, struct.error) as exc:
+            raise CaptureFormatError(f"No se pudo leer la captura: {exc}") from exc
+        yield from _iter_reader(reader, max_packets)
+    finally:
+        fh.close()
 
+
+def _iter_reader(reader, max_packets: int | None) -> Iterator[PacketRecord]:
     try:
         is_ng = isinstance(reader, RawPcapNgReader)
         divisor = 1e9 if getattr(reader, "nano", False) else 1e6
