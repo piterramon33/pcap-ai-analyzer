@@ -54,25 +54,25 @@ La captura del informe completo, al principio del README, se hizo sin clave de L
 
 ```mermaid
 flowchart LR
-    U[Navegador] -- "POST /analyze<br/>multipart .pcap/.pcapng" --> MW
-    subgraph Servidor FastAPI
-        MW["BodySizeLimitMiddleware<br/>413 si Content-Length supera el límite"] --> UP["save_upload<br/>extensión + magic bytes<br/>copia por bloques con tope"]
+    U["Navegador"] -->|"POST /analyze (.pcap / .pcapng)"| MW
+    subgraph server["Servidor FastAPI"]
+        MW["BodySizeLimitMiddleware<br/>413 si supera el límite"] --> UP["save_upload<br/>extensión + magic bytes<br/>copia con tope"]
         UP --> TMP[("archivo temporal")]
         TMP --> P["parser.iter_packets<br/>Scapy RawPcapReader<br/>+ cabeceras y DNS con struct"]
-        P --> M["metrics<br/>una pasada, en streaming"]
+        P --> M["metrics<br/>una pasada en streaming"]
         P --> D["dns_rules<br/>3 reglas con umbrales"]
         M --> R["resultado agregado"]
         D --> R
-        R -. "se borra el archivo<br/>(finally)" .-> TMP
-        R --> S["build_llm_summary<br/>solo JSON agregado,<br/>dominios limpiados y truncados"]
-        S --> L{"¿LLM_API_KEY?"}
-        L -- sí --> LLM["API compatible con OpenAI<br/>(OpenRouter)"]
-        L -- "no / error" --> RB["informe por reglas"]
+        R -.->|"se borra (finally)"| TMP
+        R --> S["build_llm_summary<br/>solo JSON agregado<br/>dominios limpios y truncados"]
+        S --> L{"LLM_API_KEY?"}
+        L -->|"sí"| LLM["API compatible con OpenAI<br/>(OpenRouter)"]
+        L -->|"no o error"| RB["informe por reglas"]
         LLM --> C["parse + control de<br/>afirmaciones categóricas"]
-        C --> V["Jinja2 (autoescape)<br/>+ Chart.js local"]
+        C --> V["Jinja2 con autoescape<br/>+ Chart.js local"]
         RB --> V
     end
-    V -- HTML --> U
+    V -->|"HTML"| U
 ```
 
 El análisis corre en un *threadpool* para no bloquear el *event loop*. El archivo se borra **antes** de llamar al LLM, porque el informe solo usa el resumen.

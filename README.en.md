@@ -41,25 +41,25 @@ The full-report screenshot at the top was taken without an LLM key, so it shows 
 
 ```mermaid
 flowchart LR
-    U[Browser] -- "POST /analyze<br/>multipart .pcap/.pcapng" --> MW
-    subgraph FastAPI server
-        MW["BodySizeLimitMiddleware<br/>413 if Content-Length is over the limit"] --> UP["save_upload<br/>extension + magic bytes<br/>chunked copy with a cap"]
+    U["Browser"] -->|"POST /analyze (.pcap / .pcapng)"| MW
+    subgraph server["FastAPI server"]
+        MW["BodySizeLimitMiddleware<br/>413 if over the limit"] --> UP["save_upload<br/>extension + magic bytes<br/>capped copy"]
         UP --> TMP[("temp file")]
         TMP --> P["parser.iter_packets<br/>Scapy RawPcapReader<br/>+ headers and DNS via struct"]
         P --> M["metrics<br/>single streaming pass"]
         P --> D["dns_rules<br/>3 threshold rules"]
         M --> R["aggregated result"]
         D --> R
-        R -. "file deleted<br/>(finally)" .-> TMP
-        R --> S["build_llm_summary<br/>aggregated JSON only,<br/>domains cleaned and truncated"]
+        R -.->|"deleted (finally)"| TMP
+        R --> S["build_llm_summary<br/>aggregated JSON only<br/>domains cleaned and truncated"]
         S --> L{"LLM_API_KEY?"}
-        L -- yes --> LLM["OpenAI-compatible API<br/>(OpenRouter)"]
-        L -- "no / error" --> RB["rule-based report"]
+        L -->|"yes"| LLM["OpenAI-compatible API<br/>(OpenRouter)"]
+        L -->|"no or error"| RB["rule-based report"]
         LLM --> C["parse + check for<br/>categorical claims"]
-        C --> V["Jinja2 (autoescape)<br/>+ local Chart.js"]
+        C --> V["Jinja2 with autoescape<br/>+ local Chart.js"]
         RB --> V
     end
-    V -- HTML --> U
+    V -->|"HTML"| U
 ```
 
 The analysis runs in a threadpool so it does not block the event loop. The uploaded file is deleted **before** the LLM call, since the report only needs the summary.
