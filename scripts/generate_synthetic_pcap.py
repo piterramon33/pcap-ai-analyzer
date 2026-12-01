@@ -56,7 +56,7 @@ PEAK_PAYLOAD = 1000
 
 LONG_DOMAIN_BASE = "tunnel.example"
 LONG_DOMAIN_COUNT = 3
-# 49 caracteres y ninguna etiqueta > 40: no debe dispararse la regla.
+# 45 caracteres y etiqueta más larga de 33: no debe dispararse la regla.
 NOT_LONG_DOMAIN = "a-reasonably-long-but-normal-name.example.com"
 
 BURST_DOMAIN = "burst.example"
