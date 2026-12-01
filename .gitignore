@@ -1,0 +1,24 @@
+# Secretos
+.env
+
+# Capturas: nunca se suben al repo (se generan con scripts/generate_synthetic_pcap.py)
+*.pcap
+*.pcapng
+*.cap
+samples/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+build/
+dist/
+
+# Editores / SO
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
