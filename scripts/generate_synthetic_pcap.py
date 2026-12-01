@@ -229,8 +229,21 @@ def build_scenario(seed: int = SEED) -> list[tuple[float, Packet]]:
     return pkts
 
 
-def _background_pool(rng: random.Random) -> list[bytes]:
-    """Paquetes de relleno (sin DNS) para inflar el archivo en el benchmark."""
+def _dns_pool(rng: random.Random) -> list[bytes]:
+    """Relleno de consultas y respuestas DNS: simula la captura de un resolver."""
+    pool = []
+    for i in range(64):
+        client = f"10.0.2.{1 + i % 50}"
+        name = f"host{rng.randrange(10_000)}.zone{i % 16}.example"
+        for pkt in _dns_pair(0.0, client, name, 1000 + i, nxdomain=(i % 10 == 0), sport=30000 + i):
+            pool.append(bytes(pkt[1]))
+    return pool
+
+
+def _background_pool(rng: random.Random, filler: str = "mixed") -> list[bytes]:
+    """Paquetes de relleno para inflar el archivo en el benchmark."""
+    if filler == "dns":
+        return _dns_pool(rng)
     pool = []
     for i in range(64):
         client = f"10.0.1.{1 + i % 50}"
@@ -249,7 +262,9 @@ def _background_pool(rng: random.Random) -> list[bytes]:
     return pool
 
 
-def write_capture(path: str | Path, fmt: str = "pcap", target_mb: float = 0.0, seed: int = SEED) -> int:
+def write_capture(
+    path: str | Path, fmt: str = "pcap", target_mb: float = 0.0, seed: int = SEED, filler: str = "mixed"
+) -> int:
     """Escribe la captura y devuelve la cantidad de paquetes escritos."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -263,7 +278,7 @@ def write_capture(path: str | Path, fmt: str = "pcap", target_mb: float = 0.0, s
 
         if target_mb > 0:
             rng = random.Random(seed + 1)
-            pool = _background_pool(rng)
+            pool = _background_pool(rng, filler)
             target = int(target_mb * 1024 * 1024)
             t_us = int((SCENARIO_DURATION + 1) * 1_000_000)
             written = path.stat().st_size if path.exists() else 0
@@ -288,8 +303,11 @@ def main() -> None:
     parser.add_argument("--format", choices=["pcap", "pcapng"], default="pcap")
     parser.add_argument("--target-mb", type=float, default=0.0, help="inflar con tráfico de relleno hasta N MB")
     parser.add_argument("--seed", type=int, default=SEED)
+    parser.add_argument(
+        "--filler", choices=["mixed", "dns"], default="mixed", help="tipo de relleno con --target-mb (dns = resolver)"
+    )
     args = parser.parse_args()
-    n = write_capture(args.out, args.format, args.target_mb, args.seed)
+    n = write_capture(args.out, args.format, args.target_mb, args.seed, args.filler)
     size_mb = Path(args.out).stat().st_size / (1024 * 1024)
     print(f"{n} paquetes escritos en {args.out} ({size_mb:.2f} MB)")
 

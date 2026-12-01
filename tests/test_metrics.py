@@ -93,6 +93,24 @@ def test_empty_capture():
     assert events == []
 
 
+def test_absurd_timestamps_do_not_hang():
+    """Un paquete con ts=0 junto a fechas reales no debe recorrer 1.700 millones de segundos."""
+    import time
+
+    recs = [
+        PacketRecord(ts=0.0, length=60, proto="UDP", src="10.0.0.1", dst="10.0.0.2", sport=1, dport=2),
+        PacketRecord(ts=1.7e9, length=60, proto="UDP", src="10.0.0.1", dst="10.0.0.2", sport=1, dport=2),
+        PacketRecord(ts=2.0**40, length=60, proto="UDP", src="10.0.0.1", dst="10.0.0.2", sport=1, dport=2),
+    ]
+    t0 = time.perf_counter()
+    result, _ = compute_metrics(recs)
+    assert time.perf_counter() - t0 < 2
+    assert len(result["traffic"]["series"]) <= 600
+    assert sum(p["bytes"] for p in result["traffic"]["series"]) == 180
+    assert result["capture"]["start"] == "1970-01-01T00:00:00.000Z"
+    assert result["capture"]["end"] is None  # fuera de rango: no explota
+
+
 def test_unordered_timestamps_and_downsampling():
     recs = [PacketRecord(ts=t, length=100, proto="UDP", src="10.0.0.1", dst="10.0.0.2", sport=1, dport=2) for t in (5000.0, 1000.0, 3000.0)]
     result, _ = compute_metrics(recs)

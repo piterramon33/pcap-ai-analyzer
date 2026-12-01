@@ -9,8 +9,10 @@ Estrategia (ver README, sección "Por qué Scapy"):
 * Las cabeceras Ethernet/VLAN, IPv4/IPv6 y TCP/UDP se decodifican con
   `struct`: son campos fijos y es mucho más rápido que construir un objeto
   `Packet` por paquete.
-* Solo los paquetes del puerto 53 pasan por el disector DNS de Scapy, que es
-  la parte donde conviene una implementación probada.
+* En los paquetes del puerto 53 se leen a mano la cabecera DNS (QR, RCODE) y
+  la primera pregunta. Si el nombre usa compresión, se delega en el disector
+  DNS de Scapy. Así una captura de un resolver, casi toda DNS, no se vuelve
+  lenta (ver el benchmark en el README).
 """
 
 from __future__ import annotations
@@ -90,8 +92,40 @@ class PacketRecord:
 
 
 def _parse_dns(payload: bytes) -> DnsMessage | None:
+    """Lee cabecera y primera pregunta a mano; Scapy solo si hay compresión en la pregunta."""
     if len(payload) < 12:
         return None
+    flags, qdcount = struct.unpack_from("!HH", payload, 2)
+    if qdcount == 0:
+        return None
+    labels: list[bytes] = []
+    off = 12
+    while True:
+        if off >= len(payload):
+            return None  # nombre truncado
+        length = payload[off]
+        if length == 0:
+            off += 1
+            break
+        if length & 0xC0:  # puntero de compresión u otro tipo de etiqueta: caso raro
+            return _parse_dns_scapy(payload)
+        end = off + 1 + length
+        if end > len(payload):
+            return None
+        labels.append(payload[off + 1 : end])
+        off = end
+    if off + 2 > len(payload) or not labels:
+        return None
+    qname = b".".join(labels).decode("utf-8", "replace").lower()
+    return DnsMessage(
+        qname=qname,
+        qtype=struct.unpack_from("!H", payload, off)[0],
+        is_response=bool(flags >> 15),
+        rcode=flags & 0x0F,
+    )
+
+
+def _parse_dns_scapy(payload: bytes) -> DnsMessage | None:
     try:
         msg = DNS(payload)
     except Exception:  # noqa: BLE001 - un paquete malformado no debe cortar el análisis

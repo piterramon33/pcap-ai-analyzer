@@ -83,6 +83,40 @@ def test_malformed_dns_payload_is_ignored():
     assert rec.proto == "UDP"  # no explota aunque el DNS sea basura
 
 
+def test_manual_dns_parse_matches_scapy(scenario_pcap):
+    from scapy.utils import RawPcapReader
+
+    from app.parser import _parse_dns, _parse_dns_scapy
+
+    checked = 0
+    with RawPcapReader(str(scenario_pcap)) as reader:
+        for data, _meta in reader:
+            if len(data) > 42 and data[23] == 17 and 53 in struct.unpack_from("!HH", data, 34):
+                payload = data[42:]
+                assert _parse_dns(payload) == _parse_dns_scapy(payload)
+                checked += 1
+    assert checked == 118
+
+
+def test_dns_compressed_question_uses_scapy_fallback():
+    from app.parser import _parse_dns
+
+    # Cabecera de respuesta NXDOMAIN + pregunta cuyo nombre es un puntero (0xC00C) a sí mismo:
+    # el fallback de Scapy no debe colgarse ni explotar.
+    payload = struct.pack("!HHHHHH", 1, 0x8183, 1, 0, 0, 0) + b"\xc0\x0c\x00\x01\x00\x01"
+    _parse_dns(payload)  # solo importa que termine
+    good = struct.pack("!HHHHHH", 1, 0x8183, 1, 0, 0, 0) + b"\x03www\x07example\x03com\x00\x00\x01\x00\x01"
+    msg = _parse_dns(good)
+    assert (msg.qname, msg.is_response, msg.rcode, msg.qtype) == ("www.example.com", True, 3, 1)
+
+
+def test_dns_truncated_name_is_ignored():
+    from app.parser import _parse_dns
+
+    payload = struct.pack("!HHHHHH", 1, 0x0100, 1, 0, 0, 0) + b"\x10abc"
+    assert _parse_dns(payload) is None
+
+
 def test_rejects_non_capture_file(tmp_path):
     bogus = tmp_path / "not_a_capture.pcap"
     bogus.write_bytes(b"esto no es una captura" * 10)

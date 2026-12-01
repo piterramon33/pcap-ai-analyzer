@@ -44,11 +44,11 @@ def project_pipeline(path: Path) -> int:
 
 
 def scapy_streaming(path: Path) -> int:
-    n = total = 0
+    # Solo diseca: no llama a len(pkt), que en Scapy reconstruye los bytes del paquete.
+    n = 0
     with PcapReader(str(path)) as reader:
         for pkt in reader:
             n += 1
-            total += len(pkt)
             _ = pkt.time
     return n
 
@@ -85,19 +85,27 @@ def peak_mb(fn, path: Path) -> float:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--mb", type=float, default=50.0)
+    parser.add_argument(
+        "--filler",
+        choices=["mixed", "dns"],
+        default="mixed",
+        help="mixed = TCP/UDP variado; dns = casi todo DNS (captura de un resolver)",
+    )
+    parser.add_argument("--only-project", action="store_true", help="medir solo el pipeline del proyecto")
     parser.add_argument("--keep", help="guardar la captura generada en esta ruta")
     args = parser.parse_args()
 
     tmpdir = Path(tempfile.mkdtemp(prefix="pcap-bench-"))
     path = Path(args.keep) if args.keep else tmpdir / "bench.pcap"
-    write_capture(path, "pcap", target_mb=args.mb)
+    write_capture(path, "pcap", target_mb=args.mb, filler=args.filler)
     size_mb = path.stat().st_size / (1024 * 1024)
 
-    candidates = [
-        ("Pipeline del proyecto (RawPcapReader + struct)", project_pipeline),
-        ("Scapy PcapReader, disección completa", scapy_streaming),
-        ("Scapy rdpcap (todo en memoria)", scapy_rdpcap),
-    ]
+    candidates = [("Pipeline del proyecto (RawPcapReader + struct)", project_pipeline)]
+    if not args.only_project:
+        candidates += [
+            ("Scapy PcapReader, disección completa", scapy_streaming),
+            ("Scapy rdpcap (todo en memoria)", scapy_rdpcap),
+        ]
     has_tshark = shutil.which("tshark") is not None
     try:
         import pyshark  # type: ignore[import-not-found]  # noqa: F401
@@ -105,10 +113,10 @@ def main() -> None:
         has_pyshark = True
     except ImportError:
         has_pyshark = False
-    if has_tshark and has_pyshark:
+    if has_tshark and has_pyshark and not args.only_project:
         candidates.append(("pyshark (tshark)", pyshark_reader))
 
-    print(f"Archivo: {size_mb:.1f} MB · Python {platform.python_version()} · Scapy {scapy.VERSION} · {platform.system()} {platform.release()} · {platform.processor() or platform.machine()}")
+    print(f"Archivo: {size_mb:.1f} MB, relleno '{args.filler}' · Python {platform.python_version()} · Scapy {scapy.VERSION} · {platform.system()} {platform.release()} · {platform.processor() or platform.machine()}")
     print()
     print("| Estrategia | Paquetes | Tiempo (s) | Paquetes/s | Pico de memoria Python (MB) |")
     print("|---|---:|---:|---:|---:|")
@@ -117,7 +125,7 @@ def main() -> None:
             seconds, n = timed(fn, path)
             mem = peak_mb(fn, path)
             print(f"| {name} | {n:,} | {seconds:.1f} | {n / seconds:,.0f} | {mem:.0f} |")
-        if not (has_tshark and has_pyshark):
+        if not (has_tshark and has_pyshark) and not args.only_project:
             print("| pyshark (tshark) | no medido: requiere tshark/Wireshark instalado | | | |")
     finally:
         if not args.keep:

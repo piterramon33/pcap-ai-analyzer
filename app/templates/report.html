@@ -73,7 +73,7 @@
       <thead><tr><th>Segundo</th><th>Hora (UTC)</th><th class="num">Paquetes</th><th class="num">Bytes</th><th class="num">× promedio</th></tr></thead>
       <tbody>
       {% for p in r.traffic.peaks %}
-        <tr><td>{{ p.second }}</td><td>{{ p.timestamp[11:19] }}</td><td class="num">{{ p.packets | thousands }}</td><td class="num">{{ p.bytes | human_bytes }}</td><td class="num">{{ p.ratio_to_avg | dec1 }}</td></tr>
+        <tr><td>{{ p.second }}</td><td>{{ (p.timestamp or "-")[11:19] or "-" }}</td><td class="num">{{ p.packets | thousands }}</td><td class="num">{{ p.bytes | human_bytes }}</td><td class="num">{{ p.ratio_to_avg | dec1 }}</td></tr>
       {% else %}<tr><td colspan="5" class="muted">Ningún segundo supera el promedio.</td></tr>
       {% endfor %}
       </tbody>

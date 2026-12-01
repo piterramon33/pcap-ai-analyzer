@@ -41,8 +41,11 @@ class DnsEvent:
     rcode: int
 
 
-def _iso(ts: float) -> str:
-    return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+def _iso(ts: float) -> str | None:
+    try:
+        return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    except (OverflowError, OSError, ValueError):
+        return None  # timestamp fuera del rango representable
 
 
 class MetricsAccumulator:
@@ -115,15 +118,18 @@ class MetricsAccumulator:
         span = end - start + 1
         avg = self.bytes / span
         bucket = max(1, math.ceil(span / MAX_SERIES_POINTS))
-        series = []
-        for offset in range(0, span, bucket):
-            pk = by = 0
-            for s in range(start + offset, min(start + offset + bucket, end + 1)):
-                if s in self.per_second:
-                    p, b = self.per_second[s]
-                    pk += p
-                    by += b
-            series.append({"t": offset, "packets": pk, "bytes": by})
+        # Se recorren solo los segundos con tráfico: un timestamp absurdo (0 o
+        # muy lejano) agranda el bloque, pero no la cantidad de iteraciones.
+        n_buckets = math.ceil(span / bucket)
+        packets_by_bucket = [0] * n_buckets
+        bytes_by_bucket = [0] * n_buckets
+        for sec, (p, b) in self.per_second.items():
+            idx = (sec - start) // bucket
+            packets_by_bucket[idx] += p
+            bytes_by_bucket[idx] += b
+        series = [
+            {"t": i * bucket, "packets": packets_by_bucket[i], "bytes": bytes_by_bucket[i]} for i in range(n_buckets)
+        ]
 
         # Solo cuentan como picos los segundos por encima del promedio.
         above = [kv for kv in self.per_second.items() if kv[1][1] > avg]

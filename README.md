@@ -1,3 +1,271 @@
 # PCAP AI Analyzer
 
-Analizador de capturas de red con IA. En construcción.
+[![tests](https://github.com/piterramon33/pcap-ai-analyzer/actions/workflows/tests.yml/badge.svg)](https://github.com/piterramon33/pcap-ai-analyzer/actions/workflows/tests.yml)
+![Python](https://img.shields.io/badge/python-3.11%2B-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+
+**Español** · [English](README.en.md)
+
+Analizador de capturas de red con IA. Subís un archivo `.pcap` o `.pcapng` y la aplicación muestra métricas de tráfico, marca patrones de DNS poco habituales con reglas explicadas y genera un informe en castellano con un LLM. El informe trae hallazgos, severidad y un próximo paso de verificación.
+
+Al modelo **solo le llega un resumen agregado en JSON**, nunca paquetes. Además se le exige lenguaje prudente: *posible*, *requiere verificación*.
+
+![Informe de una captura sintética](docs/screenshot-report.png)
+
+## Contenido
+
+- [Qué hace](#qué-hace)
+- [Capturas de pantalla](#capturas-de-pantalla)
+- [Arquitectura](#arquitectura)
+- [Instalación (Windows / PowerShell)](#instalación-windows--powershell)
+- [Uso](#uso)
+- [Cómo se calculan las métricas](#cómo-se-calculan-las-métricas)
+- [Reglas de DNS](#reglas-de-dns)
+- [Informe con LLM](#informe-con-llm)
+- [Por qué Scapy (y no pyshark)](#por-qué-scapy-y-no-pyshark)
+- [Tests](#tests)
+- [Estructura del proyecto](#estructura-del-proyecto)
+- [Limitaciones](#limitaciones)
+
+## Qué hace
+
+| Área | Detalle |
+|---|---|
+| Subida | `.pcap` y `.pcapng`, límite configurable (100 MB por defecto). Se valida la extensión y la firma (magic bytes). El archivo se borra al terminar el análisis, también si falla. |
+| Métricas | Cantidad de paquetes, bytes, duración, distribución por protocolo, top 10 IP por bytes, top 10 conexiones (IP, puerto, protocolo), top consultas DNS y picos de tráfico por segundo. |
+| DNS | Tres reglas simples y explicadas: dominios muy largos, alta tasa de NXDOMAIN por cliente y muchas consultas a un mismo dominio en poco tiempo. |
+| Informe | LLM vía API compatible con OpenAI (OpenRouter por defecto). Sin clave, o si el LLM falla, se arma un informe determinístico con las reglas, con la misma estructura. |
+| Vista | Página con tablas y dos gráficos (Chart.js): protocolos y bytes por segundo, con los picos resaltados. |
+| API | `POST /api/analyze` devuelve todo en JSON. |
+
+**Fuera de alcance:** captura en vivo, descifrado de tráfico y detección de malware real.
+
+## Capturas de pantalla
+
+Todas las capturas usan el `.pcap` sintético que genera [`scripts/generate_synthetic_pcap.py`](scripts/generate_synthetic_pcap.py): no hay tráfico real de nadie.
+
+| Subida | Gráficos |
+|---|---|
+| ![Pantalla de subida](docs/screenshot-upload.png) | ![Gráficos de protocolos y tráfico](docs/screenshot-charts.png) |
+
+La captura del informe completo, al principio del README, se hizo sin clave de LLM y por eso muestra el informe basado en reglas. Con `LLM_API_KEY` configurada, el bloque "Informe" lo redacta el modelo y lleva la etiqueta "Generado por LLM".
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+    U[Navegador] -- "POST /analyze<br/>multipart .pcap/.pcapng" --> MW
+    subgraph Servidor FastAPI
+        MW["BodySizeLimitMiddleware<br/>413 si Content-Length supera el límite"] --> UP["save_upload<br/>extensión + magic bytes<br/>copia por bloques con tope"]
+        UP --> TMP[("archivo temporal")]
+        TMP --> P["parser.iter_packets<br/>Scapy RawPcapReader<br/>+ cabeceras y DNS con struct"]
+        P --> M["metrics<br/>una pasada, en streaming"]
+        P --> D["dns_rules<br/>3 reglas con umbrales"]
+        M --> R["resultado agregado"]
+        D --> R
+        R -. "se borra el archivo<br/>(finally)" .-> TMP
+        R --> S["build_llm_summary<br/>solo JSON agregado,<br/>dominios limpiados y truncados"]
+        S --> L{"¿LLM_API_KEY?"}
+        L -- sí --> LLM["API compatible con OpenAI<br/>(OpenRouter)"]
+        L -- "no / error" --> RB["informe por reglas"]
+        LLM --> C["parse + control de<br/>afirmaciones categóricas"]
+        C --> V["Jinja2 (autoescape)<br/>+ Chart.js local"]
+        RB --> V
+    end
+    V -- HTML --> U
+```
+
+El análisis corre en un *threadpool* para no bloquear el *event loop*. El archivo se borra **antes** de llamar al LLM, porque el informe solo usa el resumen.
+
+## Instalación (Windows / PowerShell)
+
+Requisitos: Python 3.11 o superior. No hace falta Wireshark ni Npcap: la app lee archivos, no captura tráfico.
+
+```powershell
+git clone https://github.com/piterramon33/pcap-ai-analyzer.git
+```
+
+```powershell
+cd pcap-ai-analyzer
+```
+
+```powershell
+py -3.13 -m venv .venv
+```
+
+Sirve cualquier Python 3.11 o superior (`py --list` muestra los instalados); el proyecto se probó con 3.13.
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+```powershell
+python -m pip install -e ".[dev]"
+```
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Abrí `.env` y completá `LLM_API_KEY` con tu clave de [OpenRouter](https://openrouter.ai/keys). Es opcional: sin clave, la app funciona con el informe por reglas. Si PowerShell no deja activar el entorno, ejecutá primero `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
+### Configuración (`.env`)
+
+| Variable | Por defecto | Para qué |
+|---|---|---|
+| `LLM_API_KEY` | vacío | Clave de la API. Vacío = informe por reglas. |
+| `LLM_BASE_URL` | `https://openrouter.ai/api/v1` | Cualquier API compatible con OpenAI. |
+| `LLM_MODEL` | `anthropic/claude-haiku-5.5` | Modelo a usar (ID de OpenRouter). |
+| `LLM_TIMEOUT_SECONDS` | `60` | Tiempo máximo por llamada. |
+| `MAX_UPLOAD_MB` | `100` | Límite de subida. |
+| `UPLOAD_DIR` | temporal del sistema | Carpeta para los archivos subidos mientras se analizan. |
+
+## Uso
+
+Generá una captura sintética para probar:
+
+```powershell
+python scripts/generate_synthetic_pcap.py --out samples/synthetic.pcap
+```
+
+Levantá el servidor:
+
+```powershell
+uvicorn app.main:app --reload
+```
+
+Abrí <http://127.0.0.1:8000>, subí `samples/synthetic.pcap` y vas a ver el informe.
+
+La misma información en JSON:
+
+```powershell
+curl.exe -F "file=@samples/synthetic.pcap" http://127.0.0.1:8000/api/analyze
+```
+
+El generador también produce `.pcapng` (`--format pcapng`) y archivos grandes para pruebas de rendimiento (`--target-mb 50`).
+
+## Cómo se calculan las métricas
+
+Todo se calcula en **una sola pasada** sobre el archivo, sin cargarlo en memoria.
+
+| Métrica | Definición |
+|---|---|
+| Bytes | Longitud del paquete en el cable (`orig_len`), no la capturada. Un *snaplen* corto no achica el tráfico. |
+| Duración | Último timestamp menos el primero. Se usan mínimo y máximo, por si la captura viene desordenada. |
+| Distribución por protocolo | Protocolo de transporte (TCP, UDP, ICMP, ICMPv6, ...) o ARP; lo que no es IP ni ARP figura como "Otro". |
+| Top 10 IP por bytes | Cada paquete suma a la IP de origen (enviados) y a la de destino (recibidos). El ranking usa el total. |
+| Top 10 conexiones | Protocolo + los dos extremos (IP, puerto), sin importar el sentido: ida y vuelta son una sola conexión. El "origen" es quien mandó el primer paquete visto. ICMP se agrupa por par de IP. |
+| Top consultas DNS | Consultas (no respuestas) por nombre, en minúsculas y sin el punto final. Se leen de UDP/TCP puerto 53. |
+| Picos por segundo | Segundos con más bytes que el promedio, ordenados. El promedio incluye los segundos sin tráfico. El gráfico agrupa en bloques si la captura dura más de 600 s. |
+
+Linktypes soportados: Ethernet (con VLAN 802.1Q/QinQ), Raw IP, Linux cooked (SLL y SLL2) y loopback BSD. IPv4 e IPv6, con salto de cabeceras de extensión. Los fragmentos que no son el primero no tienen puertos.
+
+## Reglas de DNS
+
+Los umbrales son constantes con nombre en [`app/dns_rules.py`](app/dns_rules.py). Cada hallazgo incluye la evidencia concreta: nombres, conteos, clientes y ventana de tiempo.
+
+| Regla | Se dispara si... | Severidad | Por qué importa |
+|---|---|---|---|
+| Dominios muy largos | El nombre tiene ≥ 60 caracteres o alguna etiqueta ≥ 40. Se agrupa por dominio base. | `media` si hay ≥ 3 nombres largos distintos bajo el mismo dominio base; si no, `baja`. | Los túneles DNS suelen codificar datos dentro del subdominio. |
+| Alta tasa de NXDOMAIN | Un cliente tiene ≥ 10 respuestas DNS y ≥ 30 % son NXDOMAIN. | `media` desde 60 %; si no, `baja`. | Puede ser una configuración rota o software que prueba dominios generados (DGA). |
+| Ráfaga a un mismo dominio | ≥ 20 consultas al mismo dominio base dentro de 10 s (ventana deslizante). | `alta` si ≥ 90 % de esas consultas son a subdominios distintos; si no, `media`. | Muchos subdominios únicos en poco tiempo es compatible con un túnel; muchas consultas al mismo nombre suelen ser un servicio legítimo muy activo. |
+
+El "dominio base" se aproxima con las dos últimas etiquetas (`www.example.com` → `example.com`) o tres para segundos niveles comunes bajo un ccTLD (`empresa.com.ar`, `bbc.co.uk`).
+
+## Informe con LLM
+
+1. **Solo un resumen agregado.** [`build_llm_summary`](app/llm_report.py) arma un JSON con conteos, rankings, picos y los hallazgos de las reglas. No incluye paquetes, payloads ni la serie temporal completa (unos pocos KB).
+2. **Datos no confiables.** Los nombres de dominio los controla quien genera el tráfico. Se eliminan los caracteres no imprimibles, se truncan a 100 caracteres y el prompt aclara que lo que está entre `<datos>` es dato, no instrucciones.
+3. **Lenguaje prudente.** El prompt de sistema exige "posible", "compatible con" y "requiere verificación", y prohíbe afirmar que hay malware, una intrusión o un equipo comprometido.
+4. **Respuesta estructurada.** Se pide JSON con `resumen`, `hallazgos` (título, severidad, evidencia, próximo paso) y `limitaciones`. La respuesta se valida, se normaliza la severidad y se truncan los campos.
+5. **Control posterior.** Si el texto contiene afirmaciones categóricas sin palabras de cautela ("está infectado", "hay malware"), la página muestra una advertencia.
+6. **Respaldo.** Sin clave, o ante cualquier error (timeout, respuesta sin JSON), se muestra el informe basado en reglas y se explica por qué.
+
+En la página, todo texto que viene del archivo o del modelo pasa por el autoescape de Jinja2.
+
+## Por qué Scapy (y no pyshark)
+
+El brief pedía elegir entre Scapy y pyshark para archivos de unos 50 MB. Elegí **Scapy, pero sin disecar cada paquete**:
+
+- **pyshark** es un wrapper de `tshark`: necesita Wireshark instalado, lanza un subproceso y le pide a tshark cada paquete ya disecado. Para quien clone el repo en Windows es una dependencia externa pesada. No lo medí (ver más abajo), así que no afirmo nada sobre su velocidad.
+- **Scapy** es Python puro, se instala con `pip` y es la misma librería que genera las capturas de los tests. Pero su disección completa (`PcapReader`, o `rdpcap`, que además carga todo en memoria) es lenta, porque construye un objeto `Packet` con todas sus capas por cada paquete.
+- **La estrategia del proyecto:** `RawPcapReader` de Scapy lee el contenedor (pcap/pcapng, endianness, resolución de timestamps, linktype por interfaz) y devuelve bytes de a un paquete. Las cabeceras fijas (Ethernet, VLAN, IPv4/IPv6, TCP/UDP) y la cabecera y pregunta DNS se decodifican con `struct`. Si el nombre DNS usa compresión (raro en la pregunta), se delega en el disector DNS de Scapy. Un test compara ambos parsers mensaje por mensaje.
+
+Medición sobre una captura sintética de 50 MB ([`scripts/benchmark_parser.py`](scripts/benchmark_parser.py)):
+
+| Captura de 50 MB | Estrategia | Paquetes | Tiempo | Paquetes/s | Pico de memoria Python |
+|---|---|---:|---:|---:|---:|
+| Mixta (TCP/UDP variado) | **Pipeline del proyecto** | 63.514 | **0,4 a 1,0 s** | 60.000 a 155.000 | < 2 MB |
+| Mixta | Scapy `PcapReader`, disección completa | 63.514 | 15,9 s | 4.000 | 2 MB |
+| Mixta | Scapy `rdpcap` | 63.514 | 14,3 s | 4.400 | 465 MB |
+| Casi todo DNS (resolver) | **Pipeline del proyecto** | 451.599 | **5,1 s** | 88.000 | 96 MB |
+| — | pyshark | no medido | | | |
+
+Entorno: Windows 11, Python 3.13, Scapy 2.8, en una máquina con otras tareas corriendo al mismo tiempo. Los tiempos variaron hasta el doble entre corridas, por eso el pipeline figura como rango de tres corridas. Con la captura mixta, el pipeline es entre 15 y 40 veces más rápido que la disección completa y su memoria no crece con el archivo. En la captura de resolver, la memoria sube porque las reglas de DNS guardan un evento liviano por mensaje DNS.
+
+Para reproducirla:
+
+```powershell
+python scripts/benchmark_parser.py --mb 50
+```
+
+pyshark no se midió en esta máquina porque no tiene tshark instalado. El script lo incluye automáticamente si encuentra `tshark` y `pyshark`.
+
+## Tests
+
+```powershell
+python -m pytest
+```
+
+Los tests generan sus propias capturas con el script sintético (escenario determinístico de 486 paquetes en 60 s) y comparan contra valores esperados calculados a mano. Cubren:
+
+- **Métricas:** conteos, duración, protocolos, top IP, top conexiones, DNS, picos, pcap y pcapng con resultados idénticos, captura vacía y timestamps desordenados.
+- **Reglas de DNS:** un caso positivo y uno negativo por regla, los bordes de cada umbral y el dominio base.
+- **Parser:** VLAN, Raw IP, Linux SLL, fragmentos, paquetes truncados, DNS malformado o comprimido, igualdad con el disector DNS de Scapy y archivos no válidos.
+- **Robustez:** timestamps absurdos (0 o fuera de rango) sin cuelgues ni errores.
+- **Subida:** límite de tamaño (middleware y copia), extensión, firma, archivo vacío, captura corrupta y borrado del archivo en todos los casos, incluido un fallo inesperado.
+- **Informe:** qué se envía al modelo, limpieza de dominios, prompt, respuesta en bloque de código, errores, advertencia por afirmaciones categóricas e informe por reglas.
+- **Web:** páginas, gráficos y escape de texto controlado por el usuario.
+
+El LLM se reemplaza por un cliente falso: ningún test sale a la red, y una fixture hace fallar cualquier intento de crear un cliente real.
+
+## Estructura del proyecto
+
+```
+pcap-ai-analyzer/
+├── app/
+│   ├── main.py            # FastAPI: rutas HTML y API, filtros de presentación
+│   ├── config.py          # configuración desde .env
+│   ├── uploads.py         # middleware de tamaño, validación y copia de la subida
+│   ├── parser.py          # lectura en streaming (Scapy RawPcapReader + struct)
+│   ├── metrics.py         # métricas en una pasada
+│   ├── dns_rules.py       # 3 reglas de DNS con umbrales con nombre
+│   ├── analysis.py        # orquesta parser -> métricas -> reglas
+│   ├── llm_report.py      # resumen JSON, prompt, validación e informe por reglas
+│   ├── templates/         # base, index, report (Jinja2)
+│   └── static/            # CSS, charts.js y Chart.js 4.4.1 (MIT) incluido
+├── scripts/
+│   ├── generate_synthetic_pcap.py
+│   └── benchmark_parser.py
+├── tests/
+├── docs/                  # capturas de pantalla
+├── .env.example
+└── pyproject.toml
+```
+
+## Limitaciones
+
+- **No detecta malware.** Las reglas marcan patrones *compatibles con* túneles DNS o DGA, que también aparecen en servicios legítimos (CDN, antivirus, telemetría). Cada hallazgo es una hipótesis a verificar.
+- **El LLM puede equivocarse.** Aunque se le pide prudencia y se controla la respuesta, puede malinterpretar el resumen. El control de afirmaciones categóricas es una lista de patrones, no una garantía.
+- **IP y dominios salen hacia el proveedor del LLM.** El resumen no lleva paquetes, pero sí direcciones IP y nombres de dominio. Si la captura es sensible, dejá `LLM_API_KEY` vacía o usá un endpoint propio compatible con OpenAI (`LLM_BASE_URL`).
+- **Sin contenido cifrado.** No hay descifrado de TLS ni inspección de payloads. Los protocolos se clasifican por cabecera, no por aplicación.
+- **DNS solo en puerto 53.** No se analizan DoH, DoT ni mDNS. En DNS sobre TCP solo se lee el primer mensaje de cada segmento.
+- **Dominio base aproximado.** No se usa la Public Suffix List, así que algunos sufijos (por ejemplo `github.io`) se agrupan mal.
+- **Umbrales fijos.** Los valores de las reglas son razonables para una captura típica, pero no se adaptan al tráfico habitual de cada red.
+- **Memoria con mucho DNS.** Las reglas guardan un evento por mensaje DNS (unos 200 bytes cada uno): una captura de 50 MB casi toda DNS usa unos 100 MB.
+- **Análisis sincrónico.** Cada subida se procesa en la misma petición. Con capturas mucho más grandes que el límite haría falta una cola de trabajos. Hay un tope de 3 millones de paquetes por análisis; si se alcanza, el resultado se marca como parcial.
+- **Sin autenticación.** Pensado para uso local o detrás de un proxy con autenticación, no para exponerse a internet tal cual.
+
+## Licencia
+
+[MIT](LICENSE). Chart.js 4.4.1 se distribuye en `app/static/vendor/` bajo su propia licencia MIT, cuyo aviso está en la cabecera del archivo.
