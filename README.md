@@ -48,7 +48,7 @@ Todas las capturas usan el `.pcap` sintético que genera [`scripts/generate_synt
 |---|---|
 | ![Pantalla de subida](docs/screenshot-upload.png) | ![Gráficos de protocolos y tráfico](docs/screenshot-charts.png) |
 
-La captura del informe completo, al principio del README, se hizo sin clave de LLM y por eso muestra el informe basado en reglas. Con `LLM_API_KEY` configurada, el bloque "Informe" lo redacta el modelo y lleva la etiqueta "Generado por LLM".
+La captura del informe completo, al principio del README, muestra un informe real generado por `gemini-3.5-flash-lite` a través del endpoint de Google compatible con OpenAI. Sin clave, el mismo bloque se arma con las reglas y lleva la etiqueta "Basado en reglas".
 
 ## Arquitectura
 
@@ -92,6 +92,15 @@ Con una conexión lenta, pip puede responder "Could not find a version that sati
 
 Abrí `.env` y completá `LLM_API_KEY` con tu clave de [OpenRouter](https://openrouter.ai/keys). Es opcional: sin clave, la app funciona con el informe por reglas. Si PowerShell no deja activar el entorno, ejecutá primero `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
+**Con Gemini en vez de OpenRouter.** Si tenés una clave de [Google AI Studio](https://aistudio.google.com/apikey) (empieza con `AQ.` o `AIza`), poné en `.env`:
+
+```
+LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+LLM_MODEL=gemini-3.5-flash-lite
+```
+
+Así se generó la captura del informe. Una clave de Google no sirve contra OpenRouter: devuelve `401 Missing Authentication header`.
+
 ### Configuración (`.env`)
 
 | Variable | Por defecto | Para qué |
@@ -100,6 +109,7 @@ Abrí `.env` y completá `LLM_API_KEY` con tu clave de [OpenRouter](https://open
 | `LLM_BASE_URL` | `https://openrouter.ai/api/v1` | Cualquier API compatible con OpenAI. |
 | `LLM_MODEL` | `anthropic/claude-haiku-5.5` | Modelo a usar (ID de OpenRouter). |
 | `LLM_TIMEOUT_SECONDS` | `60` | Tiempo máximo por llamada. |
+| `LLM_MAX_TOKENS` | `1500` | Tope de tokens de la respuesta. Los modelos que razonan antes de contestar gastan parte de este tope en ese razonamiento: subilo si el informe llega cortado y cae a reglas. |
 | `MAX_UPLOAD_MB` | `100` | Límite de subida. |
 | `UPLOAD_DIR` | temporal del sistema | Carpeta para los archivos subidos mientras se analizan. |
 

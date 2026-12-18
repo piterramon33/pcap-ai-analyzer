@@ -347,7 +347,7 @@ def generate_report(result: dict, settings: Settings, client=None) -> dict:
             model=settings.llm_model,
             messages=build_messages(summary),
             temperature=0.2,
-            max_tokens=1500,
+            max_tokens=settings.llm_max_tokens,
         )
         text = completion.choices[0].message.content or ""
         report = parse_llm_response(text)

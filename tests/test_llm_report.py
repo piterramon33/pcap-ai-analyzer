@@ -103,7 +103,14 @@ def test_llm_report_happy_path(result):
     assert report["hallazgos"][0]["severidad"] == "alta"  # "High" normalizado
     call = client.calls[0]
     assert call["model"] == "test/model"
+    assert call["max_tokens"] == 1500  # valor por defecto de LLM_MAX_TOKENS
     assert "burst.example" in call["messages"][1]["content"]
+
+
+def test_max_tokens_is_configurable(result):
+    client = FakeClient(json.dumps(GOOD_REPLY))
+    L.generate_report(result, settings(llm_max_tokens=4000), client=client)
+    assert client.calls[0]["max_tokens"] == 4000
 
 
 def test_llm_reply_inside_code_fence(result):

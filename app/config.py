@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://openrouter.ai/api/v1"
     llm_model: str = "anthropic/claude-haiku-5.5"
     llm_timeout_seconds: float = 60.0
+    # Tope de tokens de la respuesta. Los modelos que razonan antes de contestar
+    # gastan parte de este tope en ese razonamiento: subilo si el JSON llega cortado.
+    llm_max_tokens: int = 1500
 
     max_upload_mb: int = 100
     # Carpeta temporal para las subidas. Vacío = carpeta temporal del sistema.

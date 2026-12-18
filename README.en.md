@@ -35,7 +35,7 @@ All screenshots use the synthetic capture produced by [`scripts/generate_synthet
 |---|---|
 | ![Upload page](docs/screenshot-upload.png) | ![Protocol and traffic charts](docs/screenshot-charts.png) |
 
-The full-report screenshot at the top was taken without an LLM key, so it shows the rule-based report. With `LLM_API_KEY` set, the "Informe" block is written by the model and labeled "Generado por LLM".
+The full-report screenshot at the top shows a real report written by `gemini-3.5-flash-lite` through Google's OpenAI-compatible endpoint. Without a key, the same block is built from the rules and labeled "Basado en reglas".
 
 ## Architecture
 
@@ -79,6 +79,15 @@ On a slow connection pip may report "Could not find a version that satisfies the
 
 Edit `.env` and set `LLM_API_KEY` to your [OpenRouter](https://openrouter.ai/keys) key. It is optional: without a key the app uses the rule-based report. If PowerShell refuses to activate the virtual environment, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` first.
 
+**Using Gemini instead of OpenRouter.** With a [Google AI Studio](https://aistudio.google.com/apikey) key (it starts with `AQ.` or `AIza`), set in `.env`:
+
+```
+LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+LLM_MODEL=gemini-3.5-flash-lite
+```
+
+That is how the report screenshot was produced. A Google key does not work against OpenRouter: it returns `401 Missing Authentication header`.
+
 ### Configuration (`.env`)
 
 | Variable | Default | Purpose |
@@ -87,6 +96,7 @@ Edit `.env` and set `LLM_API_KEY` to your [OpenRouter](https://openrouter.ai/key
 | `LLM_BASE_URL` | `https://openrouter.ai/api/v1` | Any OpenAI-compatible API. |
 | `LLM_MODEL` | `anthropic/claude-haiku-5.5` | Model ID (OpenRouter naming). |
 | `LLM_TIMEOUT_SECONDS` | `60` | Per-call timeout. |
+| `LLM_MAX_TOKENS` | `1500` | Response token cap. Models that reason before answering spend part of it on that reasoning: raise it if the report gets cut and falls back to the rules. |
 | `MAX_UPLOAD_MB` | `100` | Upload size limit. |
 | `UPLOAD_DIR` | system temp | Where uploads are stored while they are analyzed. |
 
