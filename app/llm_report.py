@@ -329,9 +329,14 @@ def _make_client(settings: Settings):
     )
 
 
-def generate_report(result: dict, settings: Settings, client=None) -> dict:
-    """Devuelve el informe y de dónde salió ('llm' o 'reglas')."""
+def generate_report(result: dict, settings: Settings, client=None, skip_llm_reason: str | None = None) -> dict:
+    """Devuelve el informe y de dónde salió ('llm' o 'reglas').
+
+    Con `skip_llm_reason` no se llama al modelo: se usa el informe por reglas y se muestra ese motivo.
+    """
     base = {"model": None, "warning": None, "error": None}
+    if skip_llm_reason:
+        return {**base, "source": "reglas", **build_rule_based_report(result), "error": skip_llm_reason}
     if not settings.llm_enabled and client is None:
         return {
             **base,

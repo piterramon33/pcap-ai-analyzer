@@ -9,7 +9,16 @@
   <div class="alert alert-error" role="alert">{{ error }}</div>
   {% endif %}
 
-  <form id="upload-form" action="{{ url_for('analyze_form') }}" method="post" enctype="multipart/form-data" data-max-bytes="{{ max_bytes }}">
+  <div class="example-box">
+    <div><strong>¿No tenés una captura a mano?</strong><br><span class="muted small">Mirá el informe de una captura sintética.</span></div>
+    <a class="btn btn-ghost" href="{{ url_for('example').path }}">Ver ejemplo</a>
+  </div>
+
+  {% if demo %}
+  <div class="alert alert-warn" role="note"><strong>Demo pública.</strong> No subas capturas con tráfico real de personas u organizaciones. Límite: {{ demo_per_hour }} análisis por hora.</div>
+  {% endif %}
+
+  <form id="upload-form" action="{{ url_for('analyze_form').path }}" method="post" enctype="multipart/form-data" data-max-bytes="{{ max_bytes }}">
     <label class="dropzone" for="file" id="dropzone">
       <input id="file" name="file" type="file" accept=".pcap,.pcapng" required class="visually-hidden">
       <svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -17,13 +26,20 @@
       <span class="dropzone-file" id="file-name"></span>
     </label>
     <p class="alert alert-error hidden" id="client-error" role="alert"></p>
+    {% if demo and llm_enabled %}
+    <label class="ai-option"><input type="checkbox" name="use_ai" value="true"> <span>Redactar el informe con IA. Envía al proveedor del modelo (<code>{{ llm_model }}</code>) un resumen con las direcciones IP y los dominios de la captura.</span></label>
+    {% endif %}
     <button class="btn" type="submit" id="submit-btn">Analizar</button>
     <p class="muted small hidden" id="working">Analizando… con archivos grandes puede tardar unos segundos.</p>
   </form>
 
   <div class="llm-status {{ 'on' if llm_enabled else 'off' }}">
-    {% if llm_enabled %}
+    {% if demo and llm_enabled %}
+      Si no marcás la opción de IA, el informe se arma con reglas fijas y nada sale de este servidor.
+    {% elif llm_enabled %}
       Informe con LLM activado (modelo <code>{{ llm_model }}</code>). Al modelo solo se le envía un resumen agregado en JSON.
+    {% elif demo %}
+      En esta demo el informe se arma con reglas fijas, sin IA.
     {% else %}
       Sin clave de LLM: el informe se arma con reglas fijas. Configurá <code>LLM_API_KEY</code> en <code>.env</code> para activarlo.
     {% endif %}

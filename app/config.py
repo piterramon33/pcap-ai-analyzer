@@ -27,9 +27,22 @@ class Settings(BaseSettings):
     # Carpeta temporal para las subidas. Vacío = carpeta temporal del sistema.
     upload_dir: str = ""
 
+    # Modo demo: límites para publicar la app abierta a cualquiera (ver app/demo.py).
+    demo_mode: bool = False
+    demo_daily_llm_reports: int = 40
+    demo_analyses_per_hour: int = 10
+    demo_max_upload_mb: int = 5
+    demo_max_packets: int = 200_000
+    # Proxies de confianza delante de la app que agregan X-Forwarded-For. 0 = ignorarlo.
+    demo_trusted_proxy_hops: int = 0
+
+    @property
+    def effective_upload_mb(self) -> int:
+        return min(self.max_upload_mb, self.demo_max_upload_mb) if self.demo_mode else self.max_upload_mb
+
     @property
     def max_upload_bytes(self) -> int:
-        return self.max_upload_mb * 1024 * 1024
+        return self.effective_upload_mb * 1024 * 1024
 
     @property
     def llm_enabled(self) -> bool:

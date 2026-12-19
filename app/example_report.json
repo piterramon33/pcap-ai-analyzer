@@ -1,0 +1,28 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "warning": null,
+  "error": null,
+  "source": "llm",
+  "resumen": "La captura de red de un minuto muestra un predominio del protocolo UDP (86.42%) y registra un volumen total de 389,129 bytes con un pico de tráfico significativo a los 30 segundos. Se observa actividad variada que incluye tráfico web sobre TCP/443 y HTTP, consultas DNS y volúmenes destacados de transferencia entre el host 10.0.0.12 y la IP externa 203.0.113.50. Asimismo, se detectaron patrones de consultas DNS anómalas y ráfagas procedentes de clientes internos.",
+  "hallazgos": [
+    {
+      "titulo": "Ráfaga de consultas DNS y nombres largos hacia dominios externos",
+      "severidad": "alta",
+      "evidencia": "El cliente 10.0.0.66 realizó 30 consultas a 'burst.example' en 4.8 segundos con nombres únicos (ratio 1.0) y consultas a subdominios largos bajo 'tunnel.example' de hasta 70 caracteres.",
+      "proximo_paso": "Verificar los registros de aplicación y procesos en el equipo 10.0.0.66 para determinar qué software genera dichas consultas DNS y revisar si existe codificación de datos en los subdominios."
+    },
+    {
+      "titulo": "Alto volumen de tráfico UDP saliente hacia IP externa",
+      "severidad": "media",
+      "evidencia": "La conexión UDP entre 10.0.0.12:40000 y 203.0.113.50:9999 transfirió 312,600 bytes en 300 paquetes, concentrando la mayor parte del tráfico enviado.",
+      "proximo_paso": "Inspeccionar el propósito del puerto 9999 y del host 203.0.113.50, y revisar la configuración del servicio ejecutándose en 10.0.0.12 para validar si este flujo de datos es esperado."
+    },
+    {
+      "titulo": "Alta tasa de respuestas NXDOMAIN",
+      "severidad": "media",
+      "evidencia": "El cliente 10.0.0.77 generó 15 respuestas con una tasa de NXDOMAIN del 80% (12 respuestas erróneas sobre dominios .test distintos).",
+      "proximo_paso": "Revisar la configuración de búsqueda de sufijos DNS o la presencia de software desactualizado en el host 10.0.0.77 que intente resolver dominios inexistentes."
+    }
+  ],
+  "limitaciones": "No es posible determinar el contenido exacto de las cargas útiles cifradas (como el tráfico HTTPS en el puerto 443) ni confirmar la intencionalidad maliciosa de las consultas DNS o de las conexiones UDP basándose únicamente en este resumen estadístico."
+}

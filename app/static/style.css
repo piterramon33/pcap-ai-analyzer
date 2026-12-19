@@ -71,6 +71,9 @@ a { color: var(--accent); }
 .btn { display: inline-block; background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 0.65rem 1.4rem; font-size: 1rem; font-weight: 600; cursor: pointer; text-decoration: none; }
 .btn:disabled { opacity: 0.6; cursor: progress; }
 .btn-ghost { background: transparent; color: var(--accent); border: 1px solid var(--border); }
+.example-box { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; border: 1px solid var(--border); border-radius: var(--radius); padding: 0.8rem 1rem; margin: 1rem 0; }
+.ai-option { display: flex; gap: 0.6rem; align-items: flex-start; font-size: 0.9rem; margin: 0 0 1rem; cursor: pointer; }
+.ai-option input { margin-top: 0.3rem; }
 .llm-status { margin-top: 1.25rem; font-size: 0.88rem; padding: 0.7rem 0.9rem; border-radius: 8px; background: var(--accent-soft); }
 .features { padding-left: 1.2rem; margin: 0; }
 .features li { margin-bottom: 0.35rem; }

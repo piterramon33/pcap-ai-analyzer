@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 
-from fastapi import FastAPI, File, Request, UploadFile
+from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app.analysis import analyze_file
+from app.analysis import MAX_PACKETS, analyze_file
 from app.config import PROJECT_ROOT, Settings, get_settings
+from app.demo import DemoGuard, DemoRateLimitMiddleware
+from app.example import example_result
 from app.llm_report import generate_report
 from app.parser import CaptureFormatError
 from app.uploads import BodySizeLimitMiddleware, UploadError, safe_display_name, save_upload
@@ -81,14 +84,19 @@ def build_chart_data(result: dict) -> dict:
 # --- Flujo de análisis ---------------------------------------------------------
 
 
-async def run_analysis(settings: Settings, upload: UploadFile) -> dict:
+async def run_analysis(
+    settings: Settings, upload: UploadFile, demo: DemoGuard | None = None, use_ai: bool = True
+) -> dict:
     """Guarda la subida, la analiza, arma el informe y borra el archivo pase lo que pase."""
+    max_packets = settings.demo_max_packets if demo else MAX_PACKETS
     path = None
     try:
         path = await save_upload(upload, settings.max_upload_bytes, settings.upload_dir or None)
-        result = await run_in_threadpool(analyze_file, path, safe_display_name(upload.filename))
+        async with demo.analysis_slot if demo else nullcontext():
+            result = await run_in_threadpool(analyze_file, path, safe_display_name(upload.filename), max_packets)
         path.unlink(missing_ok=True)  # el informe no necesita el archivo: se borra antes de llamar al LLM
-        result["report"] = await run_in_threadpool(generate_report, result, settings)
+        skip_reason = demo.skip_llm_reason(use_ai) if demo and settings.llm_enabled else None
+        result["report"] = await run_in_threadpool(generate_report, result, settings, None, skip_reason)
         return result
     finally:
         await upload.close()
@@ -101,9 +109,14 @@ async def run_analysis(settings: Settings, upload: UploadFile) -> dict:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
-    app = FastAPI(title="PCAP AI Analyzer", version="0.1.0")
+    demo = DemoGuard(settings) if settings.demo_mode else None
+    docs = {"docs_url": None, "redoc_url": None, "openapi_url": None} if demo else {}
+    app = FastAPI(title="PCAP AI Analyzer", version="0.1.0", **docs)
     app.state.settings = settings
+    app.state.demo = demo
     app.add_middleware(BodySizeLimitMiddleware, max_bytes_getter=lambda: app.state.settings.max_upload_bytes)
+    if demo:
+        app.add_middleware(DemoRateLimitMiddleware, guard=demo)
     app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
 
     templates = Jinja2Templates(directory=APP_DIR / "templates")
@@ -113,10 +126,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         s = app.state.settings
         return {
             "error": error,
-            "max_mb": s.max_upload_mb,
+            "max_mb": s.effective_upload_mb,
             "max_bytes": s.max_upload_bytes,
             "llm_enabled": s.llm_enabled,
             "llm_model": s.llm_model,
+            "demo": s.demo_mode,
+            "demo_per_hour": s.demo_analyses_per_hour,
         }
 
     @app.get("/health")
@@ -127,10 +142,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def index(request: Request):
         return templates.TemplateResponse(request, "index.html", index_context())
 
+    @app.get("/ejemplo", response_class=HTMLResponse, name="example")
+    def example(request: Request):
+        result = example_result()
+        return templates.TemplateResponse(
+            request, "report.html", {"r": result, "chart_data": build_chart_data(result)}
+        )
+
+    # `use_ai` solo se tiene en cuenta en modo demo, donde el visitante elige si su resumen sale hacia el LLM.
     @app.post("/analyze", response_class=HTMLResponse, name="analyze_form")
-    async def analyze_form(request: Request, file: UploadFile = File(...)):
+    async def analyze_form(request: Request, file: UploadFile = File(...), use_ai: bool = Form(False)):
         try:
-            result = await run_analysis(request.app.state.settings, file)
+            result = await run_analysis(settings, file, demo, use_ai)
         except UploadError as exc:
             return templates.TemplateResponse(request, "index.html", index_context(exc.message), status_code=exc.status_code)
         except CaptureFormatError as exc:
@@ -140,9 +163,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.post("/api/analyze")
-    async def api_analyze(request: Request, file: UploadFile = File(...)):
+    async def api_analyze(file: UploadFile = File(...), use_ai: bool = Form(False)):
         try:
-            return await run_analysis(request.app.state.settings, file)
+            return await run_analysis(settings, file, demo, use_ai)
         except UploadError as exc:
             return JSONResponse({"detail": exc.message}, status_code=exc.status_code)
         except CaptureFormatError as exc:

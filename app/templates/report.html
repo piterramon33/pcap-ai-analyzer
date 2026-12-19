@@ -5,11 +5,14 @@
 <div class="report-head">
   <div>
     <h1>{{ r.file.name }}</h1>
-    <p class="muted">{{ r.file.format | upper }} · {{ r.file.size_bytes | human_bytes }} · analizado en {{ r.processing_seconds }} s · el archivo ya fue borrado del servidor</p>
+    <p class="muted">{{ r.file.format | upper }} · {{ r.file.size_bytes | human_bytes }} · analizado en {{ r.processing_seconds }} s{% if not r.example %} · el archivo ya fue borrado del servidor{% endif %}</p>
   </div>
-  <a class="btn btn-ghost" href="{{ url_for('index') }}">Analizar otra captura</a>
+  <a class="btn btn-ghost" href="{{ url_for('index').path }}">Analizar otra captura</a>
 </div>
 
+{% if r.example %}
+<div class="alert alert-info">Captura sintética de ejemplo: no contiene tráfico real. Las métricas se calcularon en este servidor; el informe lo escribió el modelo para esta misma captura y está guardado.</div>
+{% endif %}
 {% if r.partial %}
 <div class="alert alert-warn">Se alcanzó el tope de paquetes por análisis: las métricas son parciales.</div>
 {% endif %}
@@ -156,6 +159,6 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', path='vendor/chart.umd.min.js') }}"></script>
-<script src="{{ url_for('static', path='charts.js') }}"></script>
+<script src="{{ url_for('static', path='vendor/chart.umd.min.js').path }}"></script>
+<script src="{{ url_for('static', path='charts.js').path }}"></script>
 {% endblock %}
