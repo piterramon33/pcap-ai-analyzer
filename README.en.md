@@ -124,6 +124,32 @@ curl.exe -F "file=@samples/synthetic.pcap" http://127.0.0.1:8000/api/analyze
 
 The generator can also write `.pcapng` (`--format pcapng`) and large files for performance tests (`--target-mb 50`).
 
+## Demo mode and Docker
+
+To publish the app for anyone to use there is a mode with limits, off by default (`DEMO_MODE=true` turns it on):
+
+| Limit | Variable | Default |
+|---|---|---|
+| AI reports per day, across all visitors. Once used up, the rule-based report is shown. | `DEMO_DAILY_LLM_REPORTS` | 40 |
+| Analyses per hour and per IP (returns 429 before reading the file) | `DEMO_ANALYSES_PER_HOUR` | 10 |
+| Upload size (MB) | `DEMO_MAX_UPLOAD_MB` | 5 |
+| Packets per analysis | `DEMO_MAX_PACKETS` | 200,000 |
+| Trusted proxies that append to `X-Forwarded-For` (0 = header ignored) | `DEMO_TRUSTED_PROXY_HOPS` | 0 |
+
+It also processes one analysis at a time, hides `/docs`, and only calls the LLM if the visitor ticks the option, because the summary contains IPs and domains. The **Ver ejemplo** button (`/ejemplo`) analyzes the synthetic capture and shows a real model report stored in the repo, so it never spends the key.
+
+Counters live in memory: they reset with the process and need a single worker. For a public demo, use a separate key with a quota set in the provider's console.
+
+```powershell
+docker build -t pcap-ai-analyzer .
+```
+
+```powershell
+docker run --rm -p 8000:8000 -e DEMO_MODE=true pcap-ai-analyzer
+```
+
+The image runs as non-root and does not include `.env`: pass the key as an environment variable. CI builds it and tests it with 512 MB of memory.
+
 ## How the metrics are computed
 
 Everything is computed in **a single streaming pass**, without loading the file into memory.
@@ -221,6 +247,8 @@ pcap-ai-analyzer/
 │   ├── metrics.py         # single-pass metrics
 │   ├── dns_rules.py       # 3 DNS rules with named thresholds
 │   ├── analysis.py        # parser -> metrics -> rules
+│   ├── demo.py            # demo-mode limits
+│   ├── example.py         # example analysis (/ejemplo)
 │   ├── llm_report.py      # JSON summary, prompt, validation, rule-based report
 │   ├── templates/         # base, index, report (Jinja2)
 │   └── static/            # CSS, charts.js and vendored Chart.js 4.4.1 (MIT)
@@ -229,6 +257,7 @@ pcap-ai-analyzer/
 │   └── benchmark_parser.py
 ├── tests/
 ├── docs/                  # screenshots and diagram (SVG + Mermaid source)
+├── Dockerfile
 ├── .env.example
 └── pyproject.toml
 ```
@@ -244,7 +273,7 @@ pcap-ai-analyzer/
 - **Fixed thresholds.** Rule thresholds are reasonable for a typical capture, but they do not adapt to each network's baseline.
 - **Memory with heavy DNS.** The rules keep one event per DNS message (about 200 bytes each): a 50 MB capture that is almost all DNS uses about 100 MB.
 - **Synchronous analysis.** Each upload is processed within its request. Captures much larger than the limit would need a job queue. There is a cap of 3 million packets per analysis; when it is reached, the result is marked as partial.
-- **No authentication.** Intended for local use or behind an authenticating proxy, not to be exposed to the internet as is.
+- **No authentication.** To expose it to the internet, use [demo mode](#demo-mode-and-docker) or an authenticating proxy.
 
 ## License
 

@@ -19,6 +19,7 @@ Al modelo **solo le llega un resumen agregado en JSON**, nunca paquetes. Además
 - [Arquitectura](#arquitectura)
 - [Instalación (Windows / PowerShell)](#instalación-windows--powershell)
 - [Uso](#uso)
+- [Modo demo y Docker](#modo-demo-y-docker)
 - [Cómo se calculan las métricas](#cómo-se-calculan-las-métricas)
 - [Reglas de DNS](#reglas-de-dns)
 - [Informe con LLM](#informe-con-llm)
@@ -137,6 +138,32 @@ curl.exe -F "file=@samples/synthetic.pcap" http://127.0.0.1:8000/api/analyze
 
 El generador también produce `.pcapng` (`--format pcapng`) y archivos grandes para pruebas de rendimiento (`--target-mb 50`).
 
+## Modo demo y Docker
+
+Para publicar la app abierta a cualquiera hay un modo con límites, apagado por defecto (`DEMO_MODE=true` lo activa):
+
+| Límite | Variable | Por defecto |
+|---|---|---|
+| Informes con IA por día, entre todos los visitantes. Al agotarse se usa el informe por reglas. | `DEMO_DAILY_LLM_REPORTS` | 40 |
+| Análisis por hora y por IP (responde 429 antes de leer el archivo) | `DEMO_ANALYSES_PER_HOUR` | 10 |
+| Tamaño de subida (MB) | `DEMO_MAX_UPLOAD_MB` | 5 |
+| Paquetes por análisis | `DEMO_MAX_PACKETS` | 200.000 |
+| Proxies de confianza que agregan `X-Forwarded-For` (0 = se ignora) | `DEMO_TRUSTED_PROXY_HOPS` | 0 |
+
+Además procesa un análisis a la vez, oculta `/docs` y solo llama al LLM si el visitante marca la opción, porque el resumen lleva IP y dominios. El botón **Ver ejemplo** (`/ejemplo`) analiza la captura sintética y muestra un informe real del modelo guardado en el repo, así que no gasta la clave.
+
+Los contadores viven en memoria: se reinician con el proceso y requieren un solo worker. Por eso conviene usar para la demo una clave propia, con cuota limitada en el panel del proveedor.
+
+```powershell
+docker build -t pcap-ai-analyzer .
+```
+
+```powershell
+docker run --rm -p 8000:8000 -e DEMO_MODE=true pcap-ai-analyzer
+```
+
+La imagen corre sin root y no incluye el `.env`: la clave se pasa como variable de entorno. El CI la construye y la prueba con 512 MB de memoria.
+
 ## Cómo se calculan las métricas
 
 Todo se calcula en **una sola pasada** sobre el archivo, sin cargarlo en memoria.
@@ -234,6 +261,8 @@ pcap-ai-analyzer/
 │   ├── metrics.py         # métricas en una pasada
 │   ├── dns_rules.py       # 3 reglas de DNS con umbrales con nombre
 │   ├── analysis.py        # orquesta parser -> métricas -> reglas
+│   ├── demo.py            # límites del modo demo
+│   ├── example.py         # análisis de ejemplo (/ejemplo)
 │   ├── llm_report.py      # resumen JSON, prompt, validación e informe por reglas
 │   ├── templates/         # base, index, report (Jinja2)
 │   └── static/            # CSS, charts.js y Chart.js 4.4.1 (MIT) incluido
@@ -242,6 +271,7 @@ pcap-ai-analyzer/
 │   └── benchmark_parser.py
 ├── tests/
 ├── docs/                  # capturas de pantalla y diagrama (SVG + fuente Mermaid)
+├── Dockerfile
 ├── .env.example
 └── pyproject.toml
 ```
@@ -257,7 +287,7 @@ pcap-ai-analyzer/
 - **Umbrales fijos.** Los valores de las reglas son razonables para una captura típica, pero no se adaptan al tráfico habitual de cada red.
 - **Memoria con mucho DNS.** Las reglas guardan un evento por mensaje DNS (unos 200 bytes cada uno): una captura de 50 MB casi toda DNS usa unos 100 MB.
 - **Análisis sincrónico.** Cada subida se procesa en la misma petición. Con capturas mucho más grandes que el límite haría falta una cola de trabajos. Hay un tope de 3 millones de paquetes por análisis; si se alcanza, el resultado se marca como parcial.
-- **Sin autenticación.** Pensado para uso local o detrás de un proxy con autenticación, no para exponerse a internet tal cual.
+- **Sin autenticación.** Para exponerla a internet, usá el [modo demo](#modo-demo-y-docker) o un proxy con autenticación.
 
 ## Licencia
 
