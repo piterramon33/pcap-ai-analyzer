@@ -1,0 +1,8 @@
+# Se excluye todo y se permite solo lo necesario: así .env nunca entra a la imagen.
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!app
+!scripts/generate_synthetic_pcap.py
+**/__pycache__
