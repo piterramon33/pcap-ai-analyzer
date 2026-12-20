@@ -114,6 +114,15 @@ def test_spoofed_forwarded_for_does_not_bypass_limit(tmp_path, scenario_pcap):
     assert (first.status_code, second.status_code) == (200, 429)
 
 
+def test_hop_count_is_logged_once_without_ips(tmp_path, scenario_pcap, caplog):
+    client = demo_client(tmp_path)
+    for _ in range(2):
+        analyze(client, scenario_pcap, headers={"x-forwarded-for": "203.0.113.7, 10.0.0.9"})
+    lines = [r.getMessage() for r in caplog.records if "X-Forwarded-For" in r.getMessage()]
+    assert len(lines) == 1 and "2 entradas" in lines[0]
+    assert "203.0.113.7" not in caplog.text
+
+
 def test_llm_is_called_only_if_visitor_opts_in(tmp_path, scenario_pcap, llm_calls):
     client = demo_client(tmp_path, llm_api_key="clave-falsa")
     report = analyze(client, scenario_pcap).json()["report"]

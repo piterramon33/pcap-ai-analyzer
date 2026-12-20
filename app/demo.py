@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import logging
 import math
 import threading
 import time
@@ -25,6 +26,8 @@ from collections.abc import Callable
 
 from app.config import Settings
 from app.uploads import LIMITED_PATHS, reject
+
+log = logging.getLogger("pcap_analyzer")
 
 WINDOW_SECONDS = 3600
 MAX_TRACKED_CLIENTS = 10_000
@@ -82,6 +85,11 @@ class RateLimiter:
             self._hits.pop(next(iter(self._hits)))
 
 
+def forwarded_hops(scope: dict) -> list[str]:
+    raw = b",".join(v for k, v in scope.get("headers", []) if k.lower() == b"x-forwarded-for")
+    return [part.strip() for part in raw.decode("latin-1").split(",") if part.strip()]
+
+
 def client_key(scope: dict, trusted_hops: int) -> str:
     """Identifica al cliente para el límite por IP.
 
@@ -92,8 +100,7 @@ def client_key(scope: dict, trusted_hops: int) -> str:
     """
     address = (scope.get("client") or ("desconocido", 0))[0]
     if trusted_hops > 0:
-        raw = b",".join(v for k, v in scope.get("headers", []) if k.lower() == b"x-forwarded-for")
-        hops = [part.strip() for part in raw.decode("latin-1").split(",") if part.strip()]
+        hops = forwarded_hops(scope)
         if len(hops) >= trusted_hops:
             address = hops[-trusted_hops]
     try:
@@ -129,9 +136,17 @@ class DemoRateLimitMiddleware:
     def __init__(self, app, guard: DemoGuard) -> None:
         self.app = app
         self.guard = guard
+        self._hops_logged = False
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http" and scope["method"] == "POST" and scope["path"] in LIMITED_PATHS:
+            if not self._hops_logged:  # para calibrar DEMO_TRUSTED_PROXY_HOPS; solo la cantidad, nunca las IP
+                self._hops_logged = True
+                log.warning(
+                    "X-Forwarded-For trae %d entradas; DEMO_TRUSTED_PROXY_HOPS=%d",
+                    len(forwarded_hops(scope)),
+                    self.guard.trusted_hops,
+                )
             wait = self.guard.rate_limiter.retry_after(client_key(scope, self.guard.trusted_hops))
             if wait:
                 minutes = math.ceil(wait / 60)
