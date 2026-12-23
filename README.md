@@ -140,6 +140,10 @@ El generador también produce `.pcapng` (`--format pcapng`) y archivos grandes p
 
 ## Modo demo y Docker
 
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/piterramon33/pcap-ai-analyzer)
+
+El botón crea el servicio en el plan gratuito de Render con `render.yaml`; Render pide `LLM_API_KEY` al crearlo (podés dejarla vacía para usar solo el informe por reglas).
+
 Para publicar la app abierta a cualquiera hay un modo con límites, apagado por defecto (`DEMO_MODE=true` lo activa):
 
 | Límite | Variable | Por defecto |

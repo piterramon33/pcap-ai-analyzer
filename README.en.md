@@ -126,6 +126,10 @@ The generator can also write `.pcapng` (`--format pcapng`) and large files for p
 
 ## Demo mode and Docker
 
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/piterramon33/pcap-ai-analyzer)
+
+The button creates the service on Render's free plan from `render.yaml`; Render asks for `LLM_API_KEY` when creating it (leave it empty to use only the rule-based report).
+
 To publish the app for anyone to use there is a mode with limits, off by default (`DEMO_MODE=true` turns it on):
 
 | Limit | Variable | Default |
