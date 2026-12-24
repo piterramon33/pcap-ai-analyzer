@@ -180,7 +180,7 @@ Thresholds are named constants in [`app/dns_rules.py`](app/dns_rules.py). Each f
 | High NXDOMAIN rate | A client has ≥ 10 DNS responses and ≥ 30 % are NXDOMAIN. | `media` from 60 %, otherwise `baja`. | Can be a broken configuration, or software trying generated domains (DGA). |
 | Query burst | ≥ 20 queries to the same base domain within 10 s (sliding window). | `alta` if ≥ 90 % of those queries go to distinct subdomains, otherwise `media`. | Many unique subdomains in a short time is consistent with tunneling; many queries for one name is usually a busy legitimate service. |
 
-Severities are in Spanish in the UI: `baja` = low, `media` = medium, `alta` = high. The base domain is approximated by the last two labels (`www.example.com` → `example.com`), or three for common second levels under a ccTLD (`empresa.com.ar`, `bbc.co.uk`).
+Severities are in Spanish in the UI: `baja` = low, `media` = medium, `alta` = high. The base domain comes from the [Public Suffix List](https://publicsuffix.org/), using the copy bundled with the `publicsuffixlist` package (no network): `www.example.com` → `example.com`, `mail.empresa.com.ar` → `empresa.com.ar`. The list's private section is included, so each user of a shared service counts separately (`x.user1.github.io` → `user1.github.io`) instead of all adding up to a false burst to `github.io`.
 
 ## LLM report
 
@@ -273,7 +273,7 @@ pcap-ai-analyzer/
 - **IPs and domains leave the machine.** The summary has no packets, but it does contain IP addresses and domain names, which are sent to the LLM provider. For sensitive captures, leave `LLM_API_KEY` empty or point `LLM_BASE_URL` at a self-hosted OpenAI-compatible endpoint.
 - **No encrypted content.** No TLS decryption or payload inspection. Protocols are classified by header, not by application.
 - **DNS on port 53 only.** DoH, DoT and mDNS are not analyzed. For DNS over TCP only the first message of each segment is read.
-- **Approximate base domain.** The Public Suffix List is not used, so some suffixes (for example `github.io`) are grouped incorrectly.
+- **Dated suffix list.** The Public Suffix List is the one bundled with the installed `publicsuffixlist` version; updating it means upgrading the package. Reserved TLDs missing from the list (`.example`, `.test`) are treated as one-label suffixes.
 - **Fixed thresholds.** Rule thresholds are reasonable for a typical capture, but they do not adapt to each network's baseline.
 - **Memory with heavy DNS.** The rules keep one event per DNS message (about 200 bytes each): a 50 MB capture that is almost all DNS uses about 100 MB.
 - **Synchronous analysis.** Each upload is processed within its request. Captures much larger than the limit would need a job queue. There is a cap of 3 million packets per analysis; when it is reached, the result is marked as partial.

@@ -140,10 +140,27 @@ def test_burst_groups_by_base_domain_and_rates_repeats_lower():
         ("www.bbc.co.uk", "bbc.co.uk"),
         ("mail.empresa.com.ar", "empresa.com.ar"),
         ("localhost", "localhost"),
+        # Public Suffix List, sección privada: cada usuario del servicio es un dominio aparte.
+        ("x.y.user1.github.io", "user1.github.io"),
+        ("foo.blogspot.com", "foo.blogspot.com"),
+        ("WWW.Example.COM", "example.com"),
+        ("co.uk", "co.uk"),  # ya es un sufijo público: se devuelve tal cual
+        ("burst.example", "burst.example"),  # TLD reservado, fuera de la lista
+        ("a..b.example.org", "example.org"),
+        ("", ""),
+        (".", ""),
     ],
 )
 def test_base_domain(name, expected):
     assert R.base_domain(name) == expected
+
+
+def test_users_of_shared_hosting_are_not_one_burst():
+    """Antes, 25 usuarios distintos de github.io se sumaban como una ráfaga a github.io."""
+    events = [q(i * 0.1, f"www.user{i}.github.io") for i in range(25)]
+    assert R.detect_query_bursts(events) == []
+    same_user = [q(i * 0.1, f"p{i}.user1.github.io") for i in range(25)]
+    assert [f.evidence["base_domain"] for f in R.detect_query_bursts(same_user)] == ["user1.github.io"]
 
 
 def test_no_events_no_findings():

@@ -17,6 +17,7 @@ dependencies = [
     "scapy>=2.6",
     "openai>=1.40",
     "pydantic-settings>=2.4",
+    "publicsuffixlist>=1.0",
 ]
 
 [project.optional-dependencies]

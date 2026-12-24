@@ -194,7 +194,7 @@ Los umbrales son constantes con nombre en [`app/dns_rules.py`](app/dns_rules.py)
 | Alta tasa de NXDOMAIN | Un cliente tiene ≥ 10 respuestas DNS y ≥ 30 % son NXDOMAIN. | `media` desde 60 %; si no, `baja`. | Puede ser una configuración rota o software que prueba dominios generados (DGA). |
 | Ráfaga a un mismo dominio | ≥ 20 consultas al mismo dominio base dentro de 10 s (ventana deslizante). | `alta` si ≥ 90 % de esas consultas son a subdominios distintos; si no, `media`. | Muchos subdominios únicos en poco tiempo es compatible con un túnel; muchas consultas al mismo nombre suelen ser un servicio legítimo muy activo. |
 
-El "dominio base" se aproxima con las dos últimas etiquetas (`www.example.com` → `example.com`) o tres para segundos niveles comunes bajo un ccTLD (`empresa.com.ar`, `bbc.co.uk`).
+El "dominio base" sale de la [Public Suffix List](https://publicsuffix.org/), con la copia que trae el paquete `publicsuffixlist` (no usa la red): `www.example.com` → `example.com`, `mail.empresa.com.ar` → `empresa.com.ar`. Incluye la sección privada de la lista, así que cada usuario de un servicio compartido cuenta aparte (`x.user1.github.io` → `user1.github.io`) y no se suman todos en una falsa ráfaga a `github.io`.
 
 ## Informe con LLM
 
@@ -287,7 +287,7 @@ pcap-ai-analyzer/
 - **IP y dominios salen hacia el proveedor del LLM.** El resumen no lleva paquetes, pero sí direcciones IP y nombres de dominio. Si la captura es sensible, dejá `LLM_API_KEY` vacía o usá un endpoint propio compatible con OpenAI (`LLM_BASE_URL`).
 - **Sin contenido cifrado.** No hay descifrado de TLS ni inspección de payloads. Los protocolos se clasifican por cabecera, no por aplicación.
 - **DNS solo en puerto 53.** No se analizan DoH, DoT ni mDNS. En DNS sobre TCP solo se lee el primer mensaje de cada segmento.
-- **Dominio base aproximado.** No se usa la Public Suffix List, así que algunos sufijos (por ejemplo `github.io`) se agrupan mal.
+- **Lista de sufijos con fecha.** La Public Suffix List es la que viene con la versión instalada de `publicsuffixlist`; para actualizarla hay que actualizar el paquete. Los TLD reservados que no figuran en la lista (`.example`, `.test`) se tratan como sufijos de un nivel.
 - **Umbrales fijos.** Los valores de las reglas son razonables para una captura típica, pero no se adaptan al tráfico habitual de cada red.
 - **Memoria con mucho DNS.** Las reglas guardan un evento por mensaje DNS (unos 200 bytes cada uno): una captura de 50 MB casi toda DNS usa unos 100 MB.
 - **Análisis sincrónico.** Cada subida se procesa en la misma petición. Con capturas mucho más grandes que el límite haría falta una cola de trabajos. Hay un tope de 3 millones de paquetes por análisis; si se alcanza, el resultado se marca como parcial.

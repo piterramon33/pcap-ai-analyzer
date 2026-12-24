@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
+from functools import lru_cache
 
 from app.metrics import DnsEvent
 
@@ -34,9 +35,18 @@ BURST_HIGH_UNIQUE_RATIO = 0.9  # casi cada consulta es un subdominio nuevo -> se
 
 RCODE_NXDOMAIN = 3
 
-# Segundos niveles comunes bajo ccTLD (co.uk, com.ar, gob.mx...). Sin la Public
-# Suffix List esto es una aproximación; ver "Limitaciones" en el README.
-_SECOND_LEVEL = {"com", "net", "org", "gov", "gob", "edu", "co", "ac", "mil", "nom", "ne", "or"}
+
+@lru_cache(maxsize=1)
+def _suffix_list():
+    """Public Suffix List incluida en el paquete `publicsuffixlist`: no usa la red.
+
+    Incluye la sección privada (github.io, blogspot.com...), para que cada usuario de
+    esos servicios cuente como un dominio aparte. Cargarla tarda un par de segundos,
+    así que se hace una sola vez y recién cuando hace falta.
+    """
+    from publicsuffixlist import PublicSuffixList
+
+    return PublicSuffixList()
 
 RULES = [
     {
@@ -82,14 +92,20 @@ class Finding:
         return asdict(self)
 
 
+@lru_cache(maxsize=65_536)
 def base_domain(name: str) -> str:
-    """Aproxima el dominio registrable: www.example.com -> example.com, a.b.co.uk -> b.co.uk."""
-    labels = [label for label in name.rstrip(".").lower().split(".") if label]
-    if len(labels) <= 2:
-        return ".".join(labels)
-    if len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVEL:
-        return ".".join(labels[-3:])
-    return ".".join(labels[-2:])
+    """Dominio registrable según la Public Suffix List.
+
+    www.example.com -> example.com, a.b.co.uk -> b.co.uk, x.user1.github.io -> user1.github.io.
+    Un nombre que es en sí un sufijo público (localhost, co.uk) se devuelve tal cual.
+    """
+    normalized = ".".join(label for label in name.rstrip(".").lower().split(".") if label)
+    if not normalized:
+        return normalized
+    try:
+        return _suffix_list().privatesuffix(normalized) or normalized
+    except Exception:  # noqa: BLE001 - un nombre raro no debe cortar el análisis
+        return normalized
 
 
 def is_long_domain(name: str) -> bool:
