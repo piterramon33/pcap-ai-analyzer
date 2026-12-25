@@ -92,6 +92,11 @@ def main() -> None:
         help="mixed = TCP/UDP variado; dns = casi todo DNS (captura de un resolver)",
     )
     parser.add_argument("--only-project", action="store_true", help="medir solo el pipeline del proyecto")
+    parser.add_argument(
+        "--with-pyshark",
+        action="store_true",
+        help="medir también el pipeline del proyecto junto a pyshark, sin las variantes de Scapy",
+    )
     parser.add_argument("--keep", help="guardar la captura generada en esta ruta")
     args = parser.parse_args()
 
@@ -101,18 +106,26 @@ def main() -> None:
     size_mb = path.stat().st_size / (1024 * 1024)
 
     candidates = [("Pipeline del proyecto (RawPcapReader + struct)", project_pipeline)]
-    if not args.only_project:
+    if not args.only_project and not args.with_pyshark:
         candidates += [
             ("Scapy PcapReader, disección completa", scapy_streaming),
             ("Scapy rdpcap (todo en memoria)", scapy_rdpcap),
         ]
-    has_tshark = shutil.which("tshark") is not None
     try:
         import pyshark  # type: ignore[import-not-found]  # noqa: F401
+        from pyshark.tshark.tshark import TSharkNotFoundException, get_process_path, get_tshark_version
 
         has_pyshark = True
     except ImportError:
         has_pyshark = False
+    has_tshark = False
+    if has_pyshark:
+        try:  # la misma búsqueda que usa pyshark: PATH y la carpeta de instalación de Wireshark
+            tshark_path = get_process_path()
+            has_tshark = True
+            print(f"tshark {get_tshark_version(tshark_path)} en {tshark_path}")
+        except TSharkNotFoundException:
+            pass
     if has_tshark and has_pyshark and not args.only_project:
         candidates.append(("pyshark (tshark)", pyshark_reader))
 
@@ -123,8 +136,13 @@ def main() -> None:
     try:
         for name, fn in candidates:
             seconds, n = timed(fn, path)
-            mem = peak_mb(fn, path)
-            print(f"| {name} | {n:,} | {seconds:.1f} | {n / seconds:,.0f} | {mem:.0f} |")
+            if fn is pyshark_reader:
+                # tracemalloc solo ve la memoria de Python, no la del proceso tshark,
+                # y una segunda pasada de pyshark tarda tanto como la primera.
+                mem_text = "n/d (tshark aparte)"
+            else:
+                mem_text = f"{peak_mb(fn, path):.0f}"
+            print(f"| {name} | {n:,} | {seconds:.1f} | {n / seconds:,.0f} | {mem_text} |", flush=True)
         if not (has_tshark and has_pyshark) and not args.only_project:
             print("| pyshark (tshark) | no medido: requiere tshark/Wireshark instalado | | | |")
     finally:

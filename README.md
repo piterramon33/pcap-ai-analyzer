@@ -211,7 +211,7 @@ En la página, todo texto que viene del archivo o del modelo pasa por el autoesc
 
 El brief pedía elegir entre Scapy y pyshark para archivos de unos 50 MB. Elegí **Scapy, pero sin disecar cada paquete**:
 
-- **pyshark** es un wrapper de `tshark`: necesita Wireshark instalado, lanza un subproceso y le pide a tshark cada paquete ya disecado. Para quien clone el repo en Windows es una dependencia externa pesada. No lo medí (ver más abajo), así que no afirmo nada sobre su velocidad.
+- **pyshark** es un wrapper de `tshark`: necesita Wireshark instalado, lanza un subproceso y le pide a tshark cada paquete ya disecado. Para quien clone el repo en Windows es una dependencia externa pesada. Además, en la medición de abajo fue unas 90 veces más lento que el pipeline del proyecto.
 - **Scapy** es Python puro, se instala con `pip` y es la misma librería que genera las capturas de los tests. Pero su disección completa (`PcapReader`, o `rdpcap`, que además carga todo en memoria) es lenta, porque construye un objeto `Packet` con todas sus capas por cada paquete.
 - **La estrategia del proyecto:** `RawPcapReader` de Scapy lee el contenedor (pcap/pcapng, endianness, resolución de timestamps, linktype por interfaz) y devuelve bytes de a un paquete. Las cabeceras fijas (Ethernet, VLAN, IPv4/IPv6, TCP/UDP) y la cabecera y pregunta DNS se decodifican con `struct`. Si el nombre DNS usa compresión (raro en la pregunta), se delega en el disector DNS de Scapy. Un test compara ambos parsers mensaje por mensaje.
 
@@ -223,17 +223,29 @@ Medición sobre una captura sintética de 50 MB ([`scripts/benchmark_parser.py`]
 | Mixta | Scapy `PcapReader`, disección completa | 63.514 | 15,9 s | 4.000 | 2 MB |
 | Mixta | Scapy `rdpcap` | 63.514 | 14,3 s | 4.400 | 465 MB |
 | Casi todo DNS (resolver) | **Pipeline del proyecto** | 451.599 | **5,1 s** | 88.000 | 96 MB |
-| — | pyshark | no medido | | | |
 
 Entorno: Windows 11, Python 3.13, Scapy 2.8, en una máquina con otras tareas corriendo al mismo tiempo. Los tiempos variaron hasta el doble entre corridas, por eso el pipeline figura como rango de tres corridas. Con la captura mixta, el pipeline es entre 15 y 40 veces más rápido que la disección completa y su memoria no crece con el archivo. En la captura de resolver, la memoria sube porque las reglas de DNS guardan un evento liviano por mensaje DNS.
 
-Para reproducirla:
+**pyshark**, medido aparte sobre una captura mixta de **5 MB** (con tshark 5.0.1 y pyshark 0.6):
+
+| Captura de 5 MB, misma corrida | Paquetes | Tiempo | Paquetes/s |
+|---|---:|---:|---:|
+| Pipeline del proyecto | 6.359 | 3,1 s | 2.000 |
+| pyshark | 6.359 | 272 s | 23 |
+
+Lo medí con 5 MB y no con 50 porque, a 23 paquetes por segundo, los 50 MB habrían tardado unos 45 minutos. Esa corrida coincidió con una máquina muy cargada, por eso los dos números absolutos son más lentos que los de la tabla anterior: lo que vale es la relación entre ambos, medidos con el mismo archivo y en el mismo momento. La memoria de pyshark no figura porque `tracemalloc` solo ve la de Python, y el trabajo pesado lo hace el proceso `tshark`.
+
+Para reproducirlas:
 
 ```powershell
 python scripts/benchmark_parser.py --mb 50
 ```
 
-pyshark no se midió en esta máquina porque no tiene tshark instalado. El script lo incluye automáticamente si encuentra `tshark` y `pyshark`.
+```powershell
+python scripts/benchmark_parser.py --mb 5 --with-pyshark
+```
+
+El script incluye pyshark solo si encuentra `pyshark` y `tshark` (Wireshark) instalados. `--with-pyshark` compara pyshark solo contra el pipeline del proyecto, sin las variantes de Scapy.
 
 ## Tests
 
