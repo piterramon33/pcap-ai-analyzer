@@ -70,3 +70,16 @@ def test_format_filters():
     assert duration(42) == "42,0 s"
     assert duration(125) == "2 min 5 s"
     assert duration(7322) == "2 h 2 min"
+
+
+def test_startup_preloads_the_suffix_list(tmp_path, monkeypatch):
+    import threading
+
+    from app import main
+
+    loaded = threading.Event()
+    monkeypatch.setattr(main, "warm_up_dns_rules", loaded.set)
+    s = Settings(_env_file=None, upload_dir=str(tmp_path), llm_api_key="")
+    with TestClient(create_app(s)) as c:
+        assert c.get("/health").status_code == 200
+        assert loaded.wait(timeout=10), "la app no precargó la Public Suffix List al arrancar"

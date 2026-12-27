@@ -197,7 +197,7 @@ Everything coming from the file or the model goes through Jinja2 autoescaping.
 
 The brief asked to choose between Scapy and pyshark for files of about 50 MB. I chose **Scapy, without dissecting every packet**:
 
-- **pyshark** wraps `tshark`: it needs Wireshark installed, spawns a subprocess and asks tshark for every dissected packet. For anyone cloning the repo on Windows that is a heavy external dependency. In the measurement below it was also about 90 times slower than the project pipeline.
+- **pyshark** wraps `tshark`: it needs Wireshark installed, spawns a subprocess and asks tshark for every dissected packet. For anyone cloning the repo on Windows that is a heavy external dependency. In the measurement below it was also hundreds of times slower than the project pipeline.
 - **Scapy** is pure Python, installs with `pip`, and is the same library that generates the test captures. Its full dissection (`PcapReader`, or `rdpcap`, which also loads everything into memory) is slow, though, because it builds a layered `Packet` object for every packet.
 - **The project's approach:** Scapy's `RawPcapReader` handles the container (pcap/pcapng, endianness, timestamp resolution, per-interface linktype) and returns raw bytes one packet at a time. Fixed headers (Ethernet, VLAN, IPv4/IPv6, TCP/UDP) and the DNS header and question are decoded with `struct`. When a DNS name uses compression (rare in the question section), Scapy's DNS dissector takes over. A test compares both parsers message by message.
 
@@ -212,14 +212,16 @@ Measured on a 50 MB synthetic capture ([`scripts/benchmark_parser.py`](scripts/b
 
 Environment: Windows 11, Python 3.13, Scapy 2.8, on a machine running other workloads at the same time. Timings varied up to 2× between runs, so the pipeline is reported as a range over three runs. On the mixed capture, the pipeline is 15 to 40 times faster than full dissection and its memory does not grow with the file. On the resolver capture, memory grows because the DNS rules keep one small event per DNS message.
 
-**pyshark**, measured separately on a **5 MB** mixed capture (tshark 5.0.1, pyshark 0.6):
+**pyshark**, measured separately on a **5 MB** mixed capture (tshark 5.0.1, pyshark 0.6, `FileCapture` in its default mode):
 
 | 5 MB capture, same run | Packets | Time | Packets/s |
 |---|---:|---:|---:|
-| Project pipeline | 6,359 | 3.1 s | 2,000 |
-| pyshark | 6,359 | 272 s | 23 |
+| Project pipeline | 6,359 | 0.3 s | 24,000 |
+| pyshark | 6,359 | 112 s | 57 |
 
-I used 5 MB rather than 50 because at 23 packets per second the 50 MB file would have taken about 45 minutes. That run happened while the machine was under heavy load, so both absolute numbers are slower than in the table above: what matters is the ratio, measured on the same file at the same time. pyshark's memory is not listed because `tracemalloc` only sees Python's memory, and the heavy lifting happens in the `tshark` process.
+In that run pyshark was about 400 times slower. I used 5 MB rather than 50 because at that pace the 50 MB file takes 20 to 45 minutes: another run gave pyshark 23 packets per second. pyshark's memory is not listed because `tracemalloc` only sees Python's memory, and the heavy lifting happens in the `tshark` process.
+
+None of these timings include loading the Public Suffix List used by the DNS rules: it happens once per process (the app preloads it at startup), and the script measures and prints it separately.
 
 To reproduce:
 
@@ -231,7 +233,7 @@ python scripts/benchmark_parser.py --mb 50
 python scripts/benchmark_parser.py --mb 5 --with-pyshark
 ```
 
-The script includes pyshark only when both `pyshark` and `tshark` (Wireshark) are installed. `--with-pyshark` compares pyshark against the project pipeline only, without the Scapy variants.
+pyshark is measured only when requested with `--with-pyshark` and both `pyshark` and `tshark` (Wireshark) are installed. That option compares pyshark against the project pipeline only, without the Scapy variants. The first command never includes pyshark, so having Wireshark installed does not turn it into a half-hour run.
 
 ## Tests
 

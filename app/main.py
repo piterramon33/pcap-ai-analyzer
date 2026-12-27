@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from contextlib import nullcontext
+import threading
+from contextlib import asynccontextmanager, nullcontext
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -14,6 +15,7 @@ from fastapi.templating import Jinja2Templates
 from app.analysis import MAX_PACKETS, analyze_file
 from app.config import PROJECT_ROOT, Settings, get_settings
 from app.demo import DemoGuard, DemoRateLimitMiddleware
+from app.dns_rules import warm_up as warm_up_dns_rules
 from app.example import example_result
 from app.llm_report import generate_report
 from app.parser import CaptureFormatError
@@ -111,7 +113,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     demo = DemoGuard(settings) if settings.demo_mode else None
     docs = {"docs_url": None, "redoc_url": None, "openapi_url": None} if demo else {}
-    app = FastAPI(title="PCAP AI Analyzer", version="0.1.0", **docs)
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        # La Public Suffix List tarda unos segundos en cargarse. Se precarga en un hilo
+        # aparte para que el primer análisis no los pague y /health responda enseguida.
+        threading.Thread(target=warm_up_dns_rules, name="psl-warm-up", daemon=True).start()
+        yield
+
+    app = FastAPI(title="PCAP AI Analyzer", version="0.1.0", lifespan=lifespan, **docs)
     app.state.settings = settings
     app.state.demo = demo
     app.add_middleware(BodySizeLimitMiddleware, max_bytes_getter=lambda: app.state.settings.max_upload_bytes)

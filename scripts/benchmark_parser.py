@@ -7,7 +7,8 @@ Mide, sobre el mismo archivo:
   1. el pipeline del proyecto (RawPcapReader + struct + Scapy solo para DNS),
   2. Scapy PcapReader con disección completa de cada paquete (streaming),
   3. Scapy rdpcap (carga todo en memoria),
-  4. pyshark, solo si tshark está instalado.
+  4. pyshark, solo con --with-pyshark y si tshark está instalado.
+     Es muy lento (decenas de paquetes por segundo): usarlo con --mb 5.
 
 El tiempo y la memoria se miden en pasadas distintas: tracemalloc
 ralentiza la ejecución y distorsionaría los tiempos.
@@ -36,6 +37,7 @@ import scapy  # noqa: E402
 from scapy.all import PcapReader, rdpcap  # noqa: E402  (carga todas las capas, como haría un usuario de Scapy)
 
 from app.analysis import analyze_file  # noqa: E402
+from app.dns_rules import warm_up as warm_up_dns_rules  # noqa: E402
 from generate_synthetic_pcap import write_capture  # noqa: E402
 
 
@@ -95,7 +97,7 @@ def main() -> None:
     parser.add_argument(
         "--with-pyshark",
         action="store_true",
-        help="medir también el pipeline del proyecto junto a pyshark, sin las variantes de Scapy",
+        help="comparar pyshark contra el pipeline del proyecto (sin las variantes de Scapy); es muy lento: usar con --mb 5",
     )
     parser.add_argument("--keep", help="guardar la captura generada en esta ruta")
     args = parser.parse_args()
@@ -126,10 +128,15 @@ def main() -> None:
             print(f"tshark {get_tshark_version(tshark_path)} en {tshark_path}")
         except TSharkNotFoundException:
             pass
-    if has_tshark and has_pyshark and not args.only_project:
-        candidates.append(("pyshark (tshark)", pyshark_reader))
+    if args.with_pyshark and has_tshark and has_pyshark:
+        candidates.append(("pyshark FileCapture, modo por defecto (tshark)", pyshark_reader))
 
     print(f"Archivo: {size_mb:.1f} MB, relleno '{args.filler}' · Python {platform.python_version()} · Scapy {scapy.VERSION} · {platform.system()} {platform.release()} · {platform.processor() or platform.machine()}")
+    # La Public Suffix List se carga una sola vez por proceso (la app la precarga al arrancar).
+    # Se carga antes de medir para que su costo fijo no se confunda con el de leer paquetes.
+    t0 = time.perf_counter()
+    warm_up_dns_rules()
+    print(f"Carga única de la Public Suffix List, fuera de los tiempos: {time.perf_counter() - t0:.1f} s")
     print()
     print("| Estrategia | Paquetes | Tiempo (s) | Paquetes/s | Pico de memoria Python (MB) |")
     print("|---|---:|---:|---:|---:|")
@@ -143,7 +150,7 @@ def main() -> None:
             else:
                 mem_text = f"{peak_mb(fn, path):.0f}"
             print(f"| {name} | {n:,} | {seconds:.1f} | {n / seconds:,.0f} | {mem_text} |", flush=True)
-        if not (has_tshark and has_pyshark) and not args.only_project:
+        if args.with_pyshark and not (has_tshark and has_pyshark):
             print("| pyshark (tshark) | no medido: requiere tshark/Wireshark instalado | | | |")
     finally:
         if not args.keep:

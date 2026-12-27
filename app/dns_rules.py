@@ -92,6 +92,14 @@ class Finding:
         return asdict(self)
 
 
+def warm_up() -> None:
+    """Carga la Public Suffix List por adelantado (la primera carga tarda unos segundos)."""
+    try:
+        _suffix_list()
+    except Exception:  # si falla, base_domain cae al nombre completo igual que antes
+        pass
+
+
 @lru_cache(maxsize=65_536)
 def base_domain(name: str) -> str:
     """Dominio registrable según la Public Suffix List.
