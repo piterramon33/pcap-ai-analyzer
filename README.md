@@ -10,7 +10,7 @@ Analizador de capturas de red con IA. Subís un archivo `.pcap` o `.pcapng` y la
 
 Al modelo **solo le llega un resumen agregado en JSON**, nunca paquetes. Además se le exige lenguaje prudente: *posible*, *requiere verificación*.
 
-![Informe de una captura sintética](docs/screenshot-report.png)
+![Recorrido por la app: portada y el informe de una captura sintética](docs/demo.gif)
 
 ## Contenido
 
@@ -49,7 +49,7 @@ Todas las capturas usan el `.pcap` sintético que genera [`scripts/generate_synt
 |---|---|
 | ![Pantalla de subida](docs/screenshot-upload.png) | ![Gráficos de protocolos y tráfico](docs/screenshot-charts.png) |
 
-La captura del informe completo, al principio del README, muestra un informe real generado por `gemini-3.5-flash-lite` a través del endpoint de Google compatible con OpenAI. Sin clave, el mismo bloque se arma con las reglas y lleva la etiqueta "Basado en reglas".
+El GIF del principio recorre la portada y el informe de ejemplo (botón "Ver ejemplo"). Ese informe es real: lo escribió `gemini-3.5-flash-lite` a través del endpoint de Google compatible con OpenAI y quedó guardado en el repo. Sin clave, el mismo bloque se arma con las reglas y lleva la etiqueta "Basado en reglas". El informe completo también está como [imagen fija](docs/screenshot-report.png).
 
 ## Arquitectura
 

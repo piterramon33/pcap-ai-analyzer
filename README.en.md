@@ -10,7 +10,7 @@ AI-assisted network capture analyzer. Upload a `.pcap` or `.pcapng` file and the
 
 The model **only receives an aggregated JSON summary**, never packets. It is also required to use cautious language ("possible", "requires verification").
 
-![Report for a synthetic capture](docs/screenshot-report.png)
+![Walkthrough of the app: home page and the report for a synthetic capture](docs/demo.gif)
 
 > The user interface and the generated report are in Spanish; the code and this document explain everything in both languages.
 
@@ -35,7 +35,7 @@ All screenshots use the synthetic capture produced by [`scripts/generate_synthet
 |---|---|
 | ![Upload page](docs/screenshot-upload.png) | ![Protocol and traffic charts](docs/screenshot-charts.png) |
 
-The full-report screenshot at the top shows a real report written by `gemini-3.5-flash-lite` through Google's OpenAI-compatible endpoint. Without a key, the same block is built from the rules and labeled "Basado en reglas".
+The GIF at the top walks through the home page and the example report (the "Ver ejemplo" button). That report is real: `gemini-3.5-flash-lite` wrote it through Google's OpenAI-compatible endpoint, and it is saved in the repo. Without a key, the same block is built from the rules and labeled "Basado en reglas". The full report is also available as a [still image](docs/screenshot-report.png).
 
 ## Architecture
 
