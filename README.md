@@ -6,7 +6,7 @@
 
 **Español** · [English](README.en.md)
 
-Analizador de capturas de red con IA. Subís un archivo `.pcap` o `.pcapng` y la aplicación muestra métricas de tráfico, marca patrones de DNS poco habituales con reglas explicadas y genera un informe en castellano con un LLM. El informe trae hallazgos, severidad y un próximo paso de verificación.
+Analizador de capturas de red con IA. Subís un archivo `.pcap` o `.pcapng` y la aplicación muestra métricas de tráfico y los sitios contactados por TLS, marca patrones de DNS poco habituales y posibles escaneos de puertos con reglas explicadas, y genera un informe en castellano con un LLM. El informe trae hallazgos, severidad y un próximo paso de verificación.
 
 Al modelo **solo le llega un resumen agregado en JSON**, nunca paquetes. Además se le exige lenguaje prudente: *posible*, *requiere verificación*.
 
@@ -22,6 +22,7 @@ Al modelo **solo le llega un resumen agregado en JSON**, nunca paquetes. Además
 - [Modo demo y Docker](#modo-demo-y-docker)
 - [Cómo se calculan las métricas](#cómo-se-calculan-las-métricas)
 - [Reglas de DNS](#reglas-de-dns)
+- [Regla de escaneo de puertos](#regla-de-escaneo-de-puertos)
 - [Informe con LLM](#informe-con-llm)
 - [Por qué Scapy (y no pyshark)](#por-qué-scapy-y-no-pyshark)
 - [Tests](#tests)
@@ -33,8 +34,9 @@ Al modelo **solo le llega un resumen agregado en JSON**, nunca paquetes. Además
 | Área | Detalle |
 |---|---|
 | Subida | `.pcap` y `.pcapng`, límite configurable (100 MB por defecto). Se valida la extensión y la firma (magic bytes). El archivo se borra al terminar el análisis, también si falla. |
-| Métricas | Cantidad de paquetes, bytes, duración, distribución por protocolo, top 10 IP por bytes, top 10 conexiones (IP, puerto, protocolo), top consultas DNS y picos de tráfico por segundo. |
+| Métricas | Cantidad de paquetes, bytes, duración, distribución por protocolo, top 10 IP por bytes, top 10 conexiones (IP, puerto, protocolo), top consultas DNS, top sitios contactados por TLS (SNI) y picos de tráfico por segundo. |
 | DNS | Tres reglas simples y explicadas: dominios muy largos, alta tasa de NXDOMAIN por cliente y muchas consultas a un mismo dominio en poco tiempo. |
+| TCP | Una regla de posible escaneo de puertos: un origen que intenta conectarse a muchos puertos de un mismo destino en poco tiempo, con cuántos contestaron. |
 | Informe | LLM vía API compatible con OpenAI (OpenRouter por defecto). Sin clave, o si el LLM falla, se arma un informe determinístico con las reglas, con la misma estructura. |
 | Vista | Página con tablas y dos gráficos (Chart.js): protocolos y bytes por segundo, con los picos resaltados. |
 | API | `POST /api/analyze` devuelve todo en JSON. |
@@ -53,7 +55,7 @@ El GIF del principio recorre la portada y el informe de ejemplo (botón "Ver eje
 
 ## Arquitectura
 
-<p align="center"><img src="docs/architecture.es.svg" alt="Diagrama de arquitectura: subida, parser, métricas, reglas de DNS, resumen para el LLM e informe" width="620"></p>
+<p align="center"><img src="docs/architecture.es.svg" alt="Diagrama de arquitectura: subida, parser, métricas, reglas de DNS y de escaneo, resumen para el LLM e informe" width="620"></p>
 
 Fuente editable del diagrama (Mermaid): [`docs/architecture.es.mmd`](docs/architecture.es.mmd).
 
@@ -180,6 +182,7 @@ Todo se calcula en **una sola pasada** sobre el archivo, sin cargarlo en memoria
 | Top 10 IP por bytes | Cada paquete suma a la IP de origen (enviados) y a la de destino (recibidos). El ranking usa el total. |
 | Top 10 conexiones | Protocolo + los dos extremos (IP, puerto), sin importar el sentido: ida y vuelta son una sola conexión. El "origen" es quien mandó el primer paquete visto. ICMP se agrupa por par de IP. |
 | Top consultas DNS | Consultas (no respuestas) por nombre, en minúsculas y sin el punto final. Se leen de UDP/TCP puerto 53. |
+| Sitios por TLS (SNI) | Nombre de servidor (*Server Name Indication*) de cada ClientHello de TLS sobre TCP, en cualquier puerto. Viaja sin cifrar en el primer mensaje de la conexión, así que se lee sin descifrar nada. Se cuentan conexiones y clientes distintos por nombre. |
 | Picos por segundo | Segundos con más bytes que el promedio, ordenados. El promedio incluye los segundos sin tráfico. El gráfico agrupa en bloques si la captura dura más de 600 s. |
 
 Linktypes soportados: Ethernet (con VLAN 802.1Q/QinQ), Raw IP, Linux cooked (SLL y SLL2) y loopback BSD. IPv4 e IPv6, con salto de cabeceras de extensión. Los fragmentos que no son el primero no tienen puertos.
@@ -196,10 +199,20 @@ Los umbrales son constantes con nombre en [`app/dns_rules.py`](app/dns_rules.py)
 
 El "dominio base" sale de la [Public Suffix List](https://publicsuffix.org/), con la copia que trae el paquete `publicsuffixlist` (no usa la red): `www.example.com` → `example.com`, `mail.empresa.com.ar` → `empresa.com.ar`. Incluye la sección privada de la lista, así que cada usuario de un servicio compartido cuenta aparte (`x.user1.github.io` → `user1.github.io`) y no se suman todos en una falsa ráfaga a `github.io`.
 
+## Regla de escaneo de puertos
+
+Los umbrales son constantes con nombre en [`app/scan_rules.py`](app/scan_rules.py).
+
+| Regla | Se dispara si... | Severidad | Por qué importa |
+|---|---|---|---|
+| Posible escaneo de puertos | Un origen manda SYN (sin ACK) a ≥ 25 puertos TCP distintos de un mismo destino dentro de 60 s (ventana deslizante). | `alta` desde 100 puertos; si no, `media`. | Es el patrón de un escaneo, pero también lo producen el monitoreo o un escáner de vulnerabilidades autorizado. |
+
+La evidencia dice cuántos puertos contestaron con SYN-ACK y cuáles. Que casi ninguno conteste puede significar que están cerrados o que la captura no registró las respuestas. Muchas conexiones al mismo puerto (un navegador abriendo varias al 443) no cuentan, porque se mira la cantidad de puertos distintos. Para que una inundación de SYN no agote la memoria, se siguen como máximo 200.000 combinaciones de origen, destino y puerto; si se llega al tope, la página lo avisa.
+
 ## Informe con LLM
 
-1. **Solo un resumen agregado.** [`build_llm_summary`](app/llm_report.py) arma un JSON con conteos, rankings, picos y los hallazgos de las reglas. No incluye paquetes, payloads ni la serie temporal completa (unos pocos KB).
-2. **Datos no confiables.** Los nombres de dominio los controla quien genera el tráfico. Se eliminan los caracteres no imprimibles, se truncan a 100 caracteres y el prompt aclara que lo que está entre `<datos>` es dato, no instrucciones.
+1. **Solo un resumen agregado.** [`build_llm_summary`](app/llm_report.py) arma un JSON con conteos, rankings, picos, los nombres de servidor TLS más vistos y los hallazgos de las reglas. No incluye paquetes, payloads ni la serie temporal completa (unos pocos KB).
+2. **Datos no confiables.** Los nombres de dominio, en DNS y en el SNI de TLS, los controla quien genera el tráfico. Se eliminan los caracteres no imprimibles, se truncan a 100 caracteres y el prompt aclara que lo que está entre `<datos>` es dato, no instrucciones.
 3. **Lenguaje prudente.** El prompt de sistema exige "posible", "compatible con" y "requiere verificación", y prohíbe afirmar que hay malware, una intrusión o un equipo comprometido.
 4. **Respuesta estructurada.** Se pide JSON con `resumen`, `hallazgos` (título, severidad, evidencia, próximo paso) y `limitaciones`. La respuesta se valida, se normaliza la severidad y se truncan los campos.
 5. **Control posterior.** Si el texto contiene afirmaciones categóricas sin palabras de cautela ("está infectado", "hay malware"), la página muestra una advertencia.
@@ -255,14 +268,15 @@ pyshark solo se mide si se pide con `--with-pyshark` y además están instalados
 python -m pytest
 ```
 
-Los tests generan sus propias capturas con el script sintético (escenario determinístico de 486 paquetes en 60 s) y comparan contra valores esperados calculados a mano. Cubren:
+Los tests generan sus propias capturas con el script sintético (escenario determinístico de 579 paquetes en 60 s) y comparan contra valores esperados calculados a mano. Cubren:
 
 - **Métricas:** conteos, duración, protocolos, top IP, top conexiones, DNS, picos, pcap y pcapng con resultados idénticos, captura vacía y timestamps desordenados.
 - **Reglas de DNS:** un caso positivo y uno negativo por regla, los bordes de cada umbral y el dominio base.
-- **Parser:** VLAN, Raw IP, Linux SLL, fragmentos, paquetes truncados, DNS malformado o comprimido, igualdad con el disector DNS de Scapy y archivos no válidos.
+- **Regla de escaneo:** el escaneo del escenario, el borde del umbral, la ventana de tiempo, muchas conexiones al mismo puerto, pocos servicios que contestan y el tope de memoria.
+- **Parser:** VLAN, Raw IP, Linux SLL, fragmentos, paquetes truncados, DNS malformado o comprimido, igualdad con el disector DNS de Scapy, SNI de TLS (con y sin nombre, ClientHello cortado en cada byte, en cualquier puerto) y archivos no válidos. Los SNI del escenario coinciden con los que muestra `tshark` con `tls.handshake.extensions_server_name`.
 - **Robustez:** timestamps absurdos (0 o fuera de rango) sin cuelgues ni errores.
 - **Subida:** límite de tamaño (middleware y copia), extensión, firma, archivo vacío, captura corrupta y borrado del archivo en todos los casos, incluido un fallo inesperado.
-- **Informe:** qué se envía al modelo, limpieza de dominios, prompt, respuesta en bloque de código, errores, advertencia por afirmaciones categóricas e informe por reglas.
+- **Informe:** qué se envía al modelo, limpieza de dominios y de nombres SNI, prompt, respuesta en bloque de código, errores, advertencia por afirmaciones categóricas e informe por reglas.
 - **Web:** páginas, gráficos y escape de texto controlado por el usuario.
 
 El LLM se reemplaza por un cliente falso: ningún test sale a la red, y una fixture hace fallar cualquier intento de crear un cliente real.
@@ -278,6 +292,7 @@ pcap-ai-analyzer/
 │   ├── parser.py          # lectura en streaming (Scapy RawPcapReader + struct)
 │   ├── metrics.py         # métricas en una pasada
 │   ├── dns_rules.py       # 3 reglas de DNS con umbrales con nombre
+│   ├── scan_rules.py      # regla de posible escaneo de puertos
 │   ├── analysis.py        # orquesta parser -> métricas -> reglas
 │   ├── demo.py            # límites del modo demo
 │   ├── example.py         # análisis de ejemplo (/ejemplo)
@@ -296,10 +311,12 @@ pcap-ai-analyzer/
 
 ## Limitaciones
 
-- **No detecta malware.** Las reglas marcan patrones *compatibles con* túneles DNS o DGA, que también aparecen en servicios legítimos (CDN, antivirus, telemetría). Cada hallazgo es una hipótesis a verificar.
+- **No detecta malware.** Las reglas marcan patrones *compatibles con* túneles DNS, DGA o un escaneo de puertos, que también aparecen en servicios legítimos (CDN, antivirus, telemetría). Cada hallazgo es una hipótesis a verificar.
 - **El LLM puede equivocarse.** Aunque se le pide prudencia y se controla la respuesta, puede malinterpretar el resumen. El control de afirmaciones categóricas es una lista de patrones, no una garantía.
 - **IP y dominios salen hacia el proveedor del LLM.** El resumen no lleva paquetes, pero sí direcciones IP y nombres de dominio. Si la captura es sensible, dejá `LLM_API_KEY` vacía o usá un endpoint propio compatible con OpenAI (`LLM_BASE_URL`).
 - **Sin contenido cifrado.** No hay descifrado de TLS ni inspección de payloads. Los protocolos se clasifican por cabecera, no por aplicación.
+- **SNI solo en el primer segmento.** Si el ClientHello llega partido en varios segmentos TCP (pasa con navegadores que mandan claves poscuánticas) y el nombre queda en el segundo, no se ve. Tampoco se ve si el SNI va cifrado (ECH). QUIC (HTTP/3 sobre UDP) tampoco se analiza.
+- **Escaneo solo vertical y sobre TCP.** La regla mira un origen contra un destino. No marca un barrido de un mismo puerto en muchas máquinas, escaneos UDP ni escaneos más lentos que la ventana de 60 s.
 - **DNS solo en puerto 53.** No se analizan DoH, DoT ni mDNS. En DNS sobre TCP solo se lee el primer mensaje de cada segmento.
 - **Lista de sufijos con fecha.** La Public Suffix List es la que viene con la versión instalada de `publicsuffixlist`; para actualizarla hay que actualizar el paquete. Los TLD reservados que no figuran en la lista (`.example`, `.test`) se tratan como sufijos de un nivel.
 - **Umbrales fijos.** Los valores de las reglas son razonables para una captura típica, pero no se adaptan al tráfico habitual de cada red.
