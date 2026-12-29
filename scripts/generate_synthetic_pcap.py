@@ -5,9 +5,9 @@ rangos de documentación (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24,
 2001:db8::/32) y dominios reservados (.example, .test, example.com).
 
 El escenario base dura 60 segundos e incluye, a propósito, un caso positivo y
-uno negativo para cada regla de DNS, además de un pico de tráfico en el
-segundo 30. Los tests usan las constantes de este módulo como verdad de
-referencia.
+uno negativo para cada regla de DNS, ClientHello de TLS con y sin SNI, un
+escaneo de puertos y un pico de tráfico en el segundo 30. Los tests usan las
+constantes de este módulo como verdad de referencia.
 
 Uso (PowerShell):
     python scripts/generate_synthetic_pcap.py --out samples/synthetic.pcap
@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import logging
 import random
+import struct
 from pathlib import Path
 
 logging.getLogger("scapy").setLevel(logging.ERROR)
@@ -72,13 +73,35 @@ DGA_NXDOMAIN = 12
 CLIENT_A_RESPONSES = 10
 CLIENT_A_NXDOMAIN = 1
 
+# TLS: CLIENT_A abre una sesión con SNI, CLIENT_B dos con otro SNI y una
+# tercera directo a la IP, sin SNI.
+SNI_CLIENT_A = "www.example.com"
+SNI_CLIENT_B = "api.example.net"
+SNI_CLIENT_B_SESSIONS = 2
+TLS_CLIENT_HELLOS = 1 + SNI_CLIENT_B_SESSIONS + 1
+
+# Escaneo de puertos: SCANNER manda un SYN a cada puerto de SCAN_PORTS; solo
+# SCAN_OPEN_PORTS contestan con SYN-ACK y el resto con RST.
+SCANNER = "10.0.0.99"
+SCAN_TARGET = "10.0.0.20"
+SCAN_PORTS = (
+    [21, 22, 23, 25, 53, 80, 110, 111, 135, 139, 143, 443, 445, 993, 995, 1723, 3306, 3389, 5900, 8080]
+    + [8443, 8888, 9000, 9090, 9200, 5432, 6379, 27017, 11211, 2049, 389, 636, 1433, 1521, 161, 5060]
+    + [554, 631, 873, 179]
+)
+SCAN_OPEN_PORTS = (22, 80)
+SCAN_START = 50.0
+SCAN_STEP = 0.1
+
 _MAC = {
     CLIENT_A: "02:00:00:00:00:10",
     CLIENT_B: "02:00:00:00:00:11",
     BULK_HOST: "02:00:00:00:00:12",
+    SCAN_TARGET: "02:00:00:00:00:20",
     RESOLVER: "02:00:00:00:00:53",
     TUNNEL_HOST: "02:00:00:00:00:66",
     DGA_HOST: "02:00:00:00:00:77",
+    SCANNER: "02:00:00:00:00:99",
 }
 _GATEWAY_MAC = "02:00:00:00:00:01"
 
@@ -122,6 +145,64 @@ def _dns_pair(
     return [(t, query), (t + 0.02, resp)]
 
 
+def _tls_ext(ext_type: int, body: bytes) -> bytes:
+    return struct.pack("!HH", ext_type, len(body)) + body
+
+
+def client_hello(server_name: str | None, seed: str = "") -> bytes:
+    """Registro TLS con un ClientHello de TLS 1.3 (RFC 8446, sección 4.1.2), con o sin SNI.
+
+    Los bytes aleatorios salen de un generador propio con semilla de texto, así que el
+    resultado es siempre el mismo y no altera el resto del escenario.
+    """
+    rng = random.Random(f"tls|{server_name}|{seed}")
+    random_bytes = bytes(rng.randrange(256) for _ in range(32))
+    session_id = bytes(rng.randrange(256) for _ in range(32))
+    key = bytes(rng.randrange(256) for _ in range(32))
+
+    exts = _tls_ext(0x000A, struct.pack("!HH", 2, 0x001D))  # supported_groups: x25519
+    if server_name is not None:
+        name = server_name.encode("ascii")
+        entry = b"\x00" + struct.pack("!H", len(name)) + name  # host_name
+        exts += _tls_ext(0x0000, struct.pack("!H", len(entry)) + entry)
+    exts += _tls_ext(0x002B, b"\x02\x03\x04")  # supported_versions: TLS 1.3
+    exts += _tls_ext(0x000D, struct.pack("!HHH", 4, 0x0403, 0x0804))  # signature_algorithms
+    exts += _tls_ext(0x0033, struct.pack("!HHH", 36, 0x001D, 32) + key)  # key_share
+    suites = struct.pack("!HHHH", 0x1301, 0x1302, 0x1303, 0xC02F)
+    body = (
+        b"\x03\x03"
+        + random_bytes
+        + bytes([len(session_id)])
+        + session_id
+        + struct.pack("!H", len(suites))
+        + suites
+        + b"\x01\x00"  # un método de compresión: null
+        + struct.pack("!H", len(exts))
+        + exts
+    )
+    handshake = b"\x01" + len(body).to_bytes(3, "big") + body
+    return b"\x16\x03\x01" + struct.pack("!H", len(handshake)) + handshake
+
+
+def _tls_session(t: float, client: str, sport: int, server_name: str | None) -> list[tuple[float, Packet]]:
+    """Handshake TCP y ClientHello hacia WEB_SERVER:443."""
+    s = WEB_SERVER
+    seq = 2000 + sport
+    hello = client_hello(server_name, seed=f"{client}:{sport}")
+    return [
+        (t, _ether(client, s) / IP(src=client, dst=s) / TCP(sport=sport, dport=443, flags="S", seq=seq)),
+        (t + 0.01, _ether(s, client) / IP(src=s, dst=client) / TCP(sport=443, dport=sport, flags="SA", seq=9000, ack=seq + 1)),
+        (t + 0.02, _ether(client, s) / IP(src=client, dst=s) / TCP(sport=sport, dport=443, flags="A", seq=seq + 1, ack=9001)),
+        (
+            t + 0.03,
+            _ether(client, s)
+            / IP(src=client, dst=s)
+            / TCP(sport=sport, dport=443, flags="PA", seq=seq + 1, ack=9001)
+            / Raw(hello),
+        ),
+    ]
+
+
 def long_domain_names(rng: random.Random) -> list[str]:
     names = []
     for _ in range(LONG_DOMAIN_COUNT):
@@ -145,6 +226,15 @@ def build_scenario(seed: int = SEED) -> list[tuple[float, Packet]]:
     pkts.append((1.0, _ether(c, s) / IP(src=c, dst=s) / TCP(sport=50000, dport=443, flags="S", seq=1000)))
     pkts.append((1.01, _ether(s, c) / IP(src=s, dst=c) / TCP(sport=443, dport=50000, flags="SA", seq=5000, ack=1001)))
     pkts.append((1.02, _ether(c, s) / IP(src=c, dst=s) / TCP(sport=50000, dport=443, flags="A", seq=1001, ack=5001)))
+    pkts.append(
+        (
+            1.03,
+            _ether(c, s)
+            / IP(src=c, dst=s)
+            / TCP(sport=50000, dport=443, flags="PA", seq=1001, ack=5001)
+            / Raw(client_hello(SNI_CLIENT_A, seed="client-a")),
+        )
+    )
     for i in range(40):
         t = 2.0 + i * 1.2
         pkts.append(
@@ -156,6 +246,27 @@ def build_scenario(seed: int = SEED) -> list[tuple[float, Packet]]:
     for i in range(10):
         t = 5.0 + i * 0.5
         pkts.append((t, _ether(c, s) / IP(src=c, dst=s) / TCP(sport=50100, dport=80, flags="PA") / Raw(b"G" * 500)))
+
+    # Sesiones TLS de CLIENT_B: dos con SNI y una directo a la IP, sin SNI.
+    for i in range(SNI_CLIENT_B_SESSIONS):
+        pkts += _tls_session(8.0 + i * 0.5, CLIENT_B, 50200 + i, SNI_CLIENT_B)
+    pkts += _tls_session(9.0, CLIENT_B, 50200 + SNI_CLIENT_B_SESSIONS, None)
+
+    # Escaneo de puertos: un SYN por puerto; los abiertos contestan SYN-ACK y el resto RST.
+    for i, port in enumerate(SCAN_PORTS):
+        t = SCAN_START + i * SCAN_STEP
+        pkts.append(
+            (t, _ether(SCANNER, SCAN_TARGET) / IP(src=SCANNER, dst=SCAN_TARGET) / TCP(sport=61000, dport=port, flags="S"))
+        )
+        reply = "SA" if port in SCAN_OPEN_PORTS else "RA"
+        pkts.append(
+            (
+                t + 0.002,
+                _ether(SCAN_TARGET, SCANNER)
+                / IP(src=SCAN_TARGET, dst=SCANNER)
+                / TCP(sport=port, dport=61000, flags=reply, ack=1),
+            )
+        )
 
     # ICMP echo (4 pares).
     for i in range(4):

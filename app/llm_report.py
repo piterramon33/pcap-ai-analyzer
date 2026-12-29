@@ -81,6 +81,11 @@ NEXT_STEPS = {
         "Comparar con el tráfico habitual hacia ese dominio y verificar en el cliente qué aplicación "
         "realiza las consultas y con qué frecuencia."
     ),
+    "port_scan": (
+        "Confirmar con el equipo responsable si el origen es un escáner o una herramienta de monitoreo "
+        "autorizada; si no lo es, revisar en el origen qué proceso abre esas conexiones y en el destino "
+        "qué servicios contestaron."
+    ),
     "traffic_peak": (
         "Filtrar la captura en ese segundo (por ejemplo en Wireshark con frame.time) para ver qué "
         "conexión domina el pico y si coincide con una tarea esperada (backup, actualización)."
@@ -114,6 +119,7 @@ def _clean_evidence(evidence: dict) -> dict:
 def build_llm_summary(result: dict) -> dict:
     """Arma el JSON agregado que ve el modelo. Sin paquetes ni payloads."""
     cap = result["capture"]
+    tls = result.get("tls", {})
     return {
         "captura": {
             "formato": result.get("file", {}).get("format"),
@@ -158,16 +164,30 @@ def build_llm_summary(result: dict) -> dict:
                 for p in result["traffic"]["peaks"]
             ],
         },
-        "hallazgos_de_reglas_dns": [
-            {
-                "regla": f["rule"],
-                "severidad_sugerida": f["severity"],
-                "titulo": clean_text(f["title"], 200),
-                "evidencia": _clean_evidence(f["evidence"]),
-            }
-            for f in result["dns_findings"][:MAX_FINDINGS]
-        ],
+        "tls": {
+            "saludos_tls": tls.get("client_hellos", 0),
+            "con_sni": tls.get("with_sni", 0),
+            "nombres_unicos": tls.get("unique_names", 0),
+            "top_sni": [
+                {"nombre": clean_text(t["name"]), "veces": t["count"], "clientes": t["clients"]}
+                for t in tls.get("top_sni", [])[:MAX_LIST_ITEMS]
+            ],
+        },
+        "hallazgos_de_reglas_dns": _summarize_findings(result.get("dns_findings", [])),
+        "hallazgos_de_reglas_tcp": _summarize_findings(result.get("scan_findings", [])),
     }
+
+
+def _summarize_findings(findings: list[dict]) -> list[dict]:
+    return [
+        {
+            "regla": f["rule"],
+            "severidad_sugerida": f["severity"],
+            "titulo": clean_text(f["title"], 200),
+            "evidencia": _clean_evidence(f["evidence"]),
+        }
+        for f in findings[:MAX_FINDINGS]
+    ]
 
 
 def build_messages(summary: dict) -> list[dict]:
@@ -264,7 +284,21 @@ def _evidence_text(finding: dict) -> str:
             f"{ev['distinct_names_in_window']} nombres distintos ({ev['unique_ratio']:.0%}), desde "
             f"{', '.join(ev['clients'])}."
         )
+    if rule == "port_scan":
+        answered = ", ".join(str(p) for p in ev["answered_ports"]) or "ninguno"
+        return (
+            f"{ev['source']} mandó SYN a {ev['distinct_ports_in_window']} puertos TCP distintos de {ev['target']} "
+            f"en {_fmt_num(ev['window_seconds'])} s; contestaron con SYN-ACK {ev['ports_answered']} "
+            f"(puertos: {answered})."
+        )
     return json.dumps(_clean_evidence(ev), ensure_ascii=False)
+
+
+def _rule_findings(result: dict) -> list[dict]:
+    """Hallazgos de todas las reglas, ordenados por severidad."""
+    order = {"alta": 0, "media": 1, "baja": 2}
+    findings = result.get("dns_findings", []) + result.get("scan_findings", [])
+    return sorted(findings, key=lambda f: order.get(f["severity"], 3))
 
 
 def build_rule_based_report(result: dict) -> dict:
@@ -276,7 +310,7 @@ def build_rule_based_report(result: dict) -> dict:
             "evidencia": _evidence_text(f),
             "proximo_paso": NEXT_STEPS.get(f["rule"], "Revisar manualmente."),
         }
-        for f in result["dns_findings"][:MAX_FINDINGS]
+        for f in _rule_findings(result)[:MAX_FINDINGS]
     ]
     peaks = result["traffic"]["peaks"]
     if peaks and peaks[0]["ratio_to_avg"] >= PEAK_REPORT_RATIO:
@@ -301,7 +335,7 @@ def build_rule_based_report(result: dict) -> dict:
         + (
             f"Las reglas automáticas marcaron {n} punto(s) a revisar; son posibles anomalías que requieren verificación."
             if n
-            else "Las reglas automáticas no marcaron anomalías de DNS ni picos destacados."
+            else "Las reglas automáticas no marcaron anomalías de DNS, escaneos de puertos ni picos destacados."
         )
     )
     return {

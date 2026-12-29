@@ -32,7 +32,7 @@ def test_analyze_pcap_and_cleanup(client, upload_dir, scenario_pcap):
     r = post(client, "scenario.pcap", scenario_pcap.read_bytes())
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["capture"]["packets"] == 486
+    assert body["capture"]["packets"] == 579
     assert body["file"] == {"name": "scenario.pcap", "size_bytes": scenario_pcap.stat().st_size, "format": "pcap"}
     assert {f["rule"] for f in body["dns_findings"]} == {"long_domain", "nxdomain_rate", "query_burst"}
     assert list(upload_dir.iterdir()) == []  # el archivo se borró

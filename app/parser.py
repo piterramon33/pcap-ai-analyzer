@@ -13,6 +13,10 @@ Estrategia (ver README, sección "Por qué Scapy"):
   la primera pregunta. Si el nombre usa compresión, se delega en el disector
   DNS de Scapy. Así una captura de un resolver, casi toda DNS, no se vuelve
   lenta (ver el benchmark en el README).
+* En TCP se guardan los flags (para la regla de escaneo de puertos) y, si el
+  segmento empieza con un ClientHello de TLS, el nombre del servidor (SNI),
+  que viaja sin cifrar. Solo se mira el primer segmento: un ClientHello
+  partido en varios segmentos, el SNI cifrado (ECH) o QUIC quedan afuera.
 """
 
 from __future__ import annotations
@@ -56,6 +60,12 @@ IP_PROTO_NAMES = {1: "ICMP", 2: "IGMP", 6: "TCP", 17: "UDP", 47: "GRE", 50: "ESP
 IPV6_EXT_HEADERS = {0, 43, 60}  # hop-by-hop, routing, destination options
 DNS_PORT = 53
 
+TCP_FIN, TCP_SYN, TCP_RST, TCP_ACK = 0x01, 0x02, 0x04, 0x10
+TLS_HANDSHAKE = 0x16
+TLS_CLIENT_HELLO = 0x01
+TLS_EXT_SERVER_NAME = 0x0000
+MAX_SNI_LENGTH = 253
+
 
 class CaptureFormatError(ValueError):
     """El archivo no es una captura pcap/pcapng válida."""
@@ -89,6 +99,51 @@ class PacketRecord:
     sport: int | None = None
     dport: int | None = None
     dns: DnsMessage | None = None
+    tcp_flags: int | None = None
+    tls_client_hello: bool = False
+    sni: str | None = None
+
+
+def parse_client_hello_sni(payload: bytes) -> str | None:
+    """Devuelve el SNI de un registro TLS que empieza con un ClientHello, o None.
+
+    Recorre el registro según RFC 8446 (sección 4.1.2) con control de límites en
+    cada campo: un ClientHello truncado o malformado devuelve None, nunca falla.
+    """
+    n = len(payload)
+    # registro (5) + tipo de handshake (1) + longitud (3) + versión (2) + random (32)
+    off = 5 + 1 + 3 + 2 + 32
+    if n < off + 1:
+        return None
+    off += 1 + payload[off]  # session id
+    if off + 2 > n:
+        return None
+    off += 2 + struct.unpack_from("!H", payload, off)[0]  # cipher suites
+    if off + 1 > n:
+        return None
+    off += 1 + payload[off]  # métodos de compresión
+    if off + 2 > n:
+        return None
+    end = min(n, off + 2 + struct.unpack_from("!H", payload, off)[0])
+    off += 2
+    while off + 4 <= end:
+        ext_type, ext_len = struct.unpack_from("!HH", payload, off)
+        off += 4
+        if ext_type == TLS_EXT_SERVER_NAME:
+            # lista (2) + tipo de nombre (1, 0 = host_name) + longitud (2) + nombre
+            if off + 5 > end or payload[off + 2] != 0:
+                return None
+            name_len = struct.unpack_from("!H", payload, off + 3)[0]
+            raw = payload[off + 5 : off + 5 + name_len]
+            if len(raw) != name_len or not 0 < name_len <= MAX_SNI_LENGTH:
+                return None
+            try:
+                name = raw.decode("ascii").rstrip(".").lower()
+            except UnicodeDecodeError:
+                return None
+            return name if name and name.isprintable() and " " not in name else None
+        off += ext_len
+    return None
 
 
 def _parse_dns(payload: bytes) -> DnsMessage | None:
@@ -223,13 +278,24 @@ def decode_packet(data: bytes, linktype: int, ts: float, wirelen: int) -> Packet
         return rec
 
     rec.sport, rec.dport = struct.unpack_from("!HH", data, l4)
-    if DNS_PORT not in (rec.sport, rec.dport):
-        return rec
+    is_dns = DNS_PORT in (rec.sport, rec.dport)
     if proto_num == 17:
-        rec.dns = _parse_dns(data[l4 + 8 :])
-    elif len(data) >= l4 + 13:  # DNS sobre TCP: prefijo de 2 bytes de longitud
-        payload = data[l4 + (data[l4 + 12] >> 4) * 4 :]
-        rec.dns = _parse_dns(payload[2:])
+        if is_dns:
+            rec.dns = _parse_dns(data[l4 + 8 :])
+        return rec
+
+    if len(data) < l4 + 14:
+        return rec
+    rec.tcp_flags = data[l4 + 13]
+    data_off = (data[l4 + 12] >> 4) * 4
+    if data_off < 20:
+        return rec
+    p = l4 + data_off
+    if is_dns:  # DNS sobre TCP: prefijo de 2 bytes de longitud
+        rec.dns = _parse_dns(data[p + 2 :])
+    elif len(data) > p + 5 and data[p] == TLS_HANDSHAKE and data[p + 1] == 0x03 and data[p + 5] == TLS_CLIENT_HELLO:
+        rec.tls_client_hello = True
+        rec.sni = parse_client_hello_sni(data[p:])
     return rec
 
 

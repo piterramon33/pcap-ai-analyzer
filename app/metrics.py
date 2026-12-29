@@ -13,6 +13,12 @@ Definiciones (también en el README):
   protocolos sin puertos se agrupan por par de IP.
 * **Picos**: segundos con más bytes, comparados contra el promedio de bytes
   por segundo de toda la captura (incluye los segundos sin tráfico).
+* **SNI**: nombre de servidor de cada ClientHello de TLS visto en TCP. El
+  cliente es quien manda el ClientHello.
+* **SYN**: para la regla de escaneo se guarda, por cada par (origen, destino),
+  el primer instante en que el origen mandó un SYN sin ACK a cada puerto, y
+  qué puertos contestaron con SYN-ACK. Hay un tope de entradas para que una
+  inundación de SYN no agote la memoria.
 """
 
 from __future__ import annotations
@@ -23,11 +29,45 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from app.parser import PacketRecord
+from app.parser import TCP_ACK, TCP_SYN, PacketRecord
 
 TOP_N = 10
 TOP_PEAKS = 5
 MAX_SERIES_POINTS = 600
+MAX_SYN_ENTRIES = 200_000  # pares (origen, destino, puerto) que se siguen para la regla de escaneo
+
+
+class SynTracker:
+    """SYN sin ACK por (origen, destino, puerto) y cuáles recibieron SYN-ACK."""
+
+    def __init__(self, max_entries: int = MAX_SYN_ENTRIES) -> None:
+        self.max_entries = max_entries
+        self.first_seen: dict[tuple[str, str], dict[int, float]] = {}
+        self.answered: set[tuple[str, str, int]] = set()  # (origen del SYN, destino, puerto)
+        self.entries = 0
+        self.truncated = False
+
+    def add(self, rec: PacketRecord) -> None:
+        flags = rec.tcp_flags
+        if flags is None or not flags & TCP_SYN or rec.src is None or rec.dst is None:
+            return
+        if flags & TCP_ACK:  # SYN-ACK: responde a un SYN de dst hacia src en el puerto sport
+            ports = self.first_seen.get((rec.dst, rec.src))
+            if ports is not None and rec.sport in ports:
+                self.answered.add((rec.dst, rec.src, rec.sport))
+            return
+        ports = self.first_seen.get((rec.src, rec.dst))
+        if ports is not None and rec.dport in ports:
+            if rec.ts < ports[rec.dport]:
+                ports[rec.dport] = rec.ts
+            return
+        if self.entries >= self.max_entries:
+            self.truncated = True
+            return
+        if ports is None:
+            ports = self.first_seen[(rec.src, rec.dst)] = {}
+        ports[rec.dport] = rec.ts
+        self.entries += 1
 
 
 @dataclass(slots=True)
@@ -63,6 +103,10 @@ class MetricsAccumulator:
         self.dns_responses = 0
         self.dns_nxdomain = 0
         self.dns_events: list[DnsEvent] = []
+        self.tls_client_hellos = 0
+        self.tls_sni: Counter[str] = Counter()
+        self.tls_sni_clients: dict[str, set[str]] = defaultdict(set)
+        self.syns = SynTracker()
 
     def add(self, rec: PacketRecord) -> None:
         self.packets += 1
@@ -96,6 +140,15 @@ class MetricsAccumulator:
                 self.conversations[key] = conv
             conv[5] += 1
             conv[6] += rec.length
+
+        if rec.tcp_flags is not None:
+            self.syns.add(rec)
+            if rec.tls_client_hello:
+                self.tls_client_hellos += 1
+                if rec.sni:
+                    self.tls_sni[rec.sni] += 1
+                    if rec.src:
+                        self.tls_sni_clients[rec.sni].add(rec.src)
 
         if rec.dns is not None:
             d = rec.dns
@@ -212,12 +265,26 @@ class MetricsAccumulator:
                     for name, n in sorted(self.dns_queries.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_N]
                 ],
             },
+            "tls": {
+                "client_hellos": self.tls_client_hellos,
+                "with_sni": sum(self.tls_sni.values()),
+                "unique_names": len(self.tls_sni),
+                "top_sni": [
+                    {"name": name, "count": n, "clients": len(self.tls_sni_clients[name])}
+                    for name, n in sorted(self.tls_sni.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_N]
+                ],
+            },
             "traffic": self._traffic(),
         }
 
 
-def compute_metrics(records: Iterable[PacketRecord]) -> tuple[dict, list[DnsEvent]]:
+def accumulate(records: Iterable[PacketRecord]) -> MetricsAccumulator:
     acc = MetricsAccumulator()
     for rec in records:
         acc.add(rec)
+    return acc
+
+
+def compute_metrics(records: Iterable[PacketRecord]) -> tuple[dict, list[DnsEvent]]:
+    acc = accumulate(records)
     return acc.result(), acc.dns_events

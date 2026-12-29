@@ -1,4 +1,30 @@
 {% extends "base.html" %}
+{% macro rules_card(title, rules, findings) %}
+  <div class="card">
+    <h2>{{ title }}</h2>
+    {% for rule in rules %}
+      {% set hits = findings | selectattr("rule", "equalto", rule.id) | list %}
+      <div class="rule">
+        <div class="rule-head"><h3>{{ rule.name }}</h3>
+          {% if hits %}<span class="badge badge-warn">{{ hits | length }} hallazgo{{ "s" if hits | length > 1 }}</span>{% else %}<span class="badge badge-ok">Sin hallazgos</span>{% endif %}
+        </div>
+        <p class="muted small">{{ rule.explanation }}</p>
+        {% for f in hits %}
+          <details class="rule-hit">
+            <summary><span class="sev sev-{{ f.severity }}">{{ f.severity }}</span> {{ f.title }}</summary>
+            <dl>
+              {% for k, v in f.evidence.items() %}
+                <dt>{{ k }}</dt>
+                <dd class="mono wrap">{% if v is iterable and v is not string %}{{ v | join(", ") | truncate(400, true, "…") }}{% else %}{{ v }}{% endif %}</dd>
+              {% endfor %}
+            </dl>
+          </details>
+        {% endfor %}
+      </div>
+    {% endfor %}
+    {{ caller() if caller is defined }}
+  </div>
+{% endmacro %}
 {% block title %}{{ r.file.name }} · PCAP AI Analyzer{% endblock %}
 {% block content %}
 {% set cap = r.capture %}
@@ -22,7 +48,7 @@
   <div class="stat"><span class="stat-label">Bytes</span><span class="stat-value">{{ cap.bytes | human_bytes }}</span></div>
   <div class="stat"><span class="stat-label">Duración</span><span class="stat-value">{{ cap.duration_seconds | duration }}</span></div>
   <div class="stat"><span class="stat-label">Consultas DNS</span><span class="stat-value">{{ r.dns.queries | thousands }}</span></div>
-  <div class="stat"><span class="stat-label">Hallazgos DNS</span><span class="stat-value">{{ r.dns_findings | length }}</span></div>
+  <div class="stat"><span class="stat-label">Hallazgos de reglas</span><span class="stat-value">{{ (r.dns_findings | length) + (r.scan_findings | default([]) | length) }}</span></div>
 </section>
 <p class="muted small">Desde {{ cap.start | ts }} hasta {{ cap.end | ts }} (UTC)</p>
 
@@ -130,29 +156,27 @@
       </tbody>
     </table>
   </div>
+  {{ rules_card("Reglas de DNS", r.dns_rules, r.dns_findings) }}
+</section>
+
+{% set tls = r.tls | default({}) %}
+<section class="grid-2">
   <div class="card">
-    <h2>Reglas de DNS</h2>
-    {% for rule in r.dns_rules %}
-      {% set hits = r.dns_findings | selectattr("rule", "equalto", rule.id) | list %}
-      <div class="rule">
-        <div class="rule-head"><h3>{{ rule.name }}</h3>
-          {% if hits %}<span class="badge badge-warn">{{ hits | length }} hallazgo{{ "s" if hits | length > 1 }}</span>{% else %}<span class="badge badge-ok">Sin hallazgos</span>{% endif %}
-        </div>
-        <p class="muted small">{{ rule.explanation }}</p>
-        {% for f in hits %}
-          <details class="rule-hit">
-            <summary><span class="sev sev-{{ f.severity }}">{{ f.severity }}</span> {{ f.title }}</summary>
-            <dl>
-              {% for k, v in f.evidence.items() %}
-                <dt>{{ k }}</dt>
-                <dd class="mono wrap">{% if v is iterable and v is not string %}{{ v | join(", ") | truncate(400, true, "…") }}{% else %}{{ v }}{% endif %}</dd>
-              {% endfor %}
-            </dl>
-          </details>
-        {% endfor %}
-      </div>
-    {% endfor %}
+    <h2>Sitios contactados por TLS (SNI)</h2>
+    <p class="muted small">{{ tls.client_hellos | default(0) | thousands }} saludos TLS · {{ tls.with_sni | default(0) | thousands }} con nombre de servidor · {{ tls.unique_names | default(0) | thousands }} nombres únicos. El nombre viaja sin cifrar en el primer mensaje de la conexión; no se descifra nada.</p>
+    <table>
+      <thead><tr><th>Servidor</th><th class="num">Conexiones</th><th class="num">Clientes</th></tr></thead>
+      <tbody>
+      {% for t in tls.top_sni | default([]) %}
+        <tr><td class="mono wrap">{{ t.name | truncate(90, true, "…") }}</td><td class="num">{{ t.count | thousands }}</td><td class="num">{{ t.clients }}</td></tr>
+      {% else %}<tr><td colspan="3" class="muted">No se vieron saludos TLS con nombre de servidor.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
   </div>
+  {% call rules_card("Reglas de TCP", r.scan_rules | default([]), r.scan_findings | default([])) %}
+    {% if r.scan_partial %}<p class="muted small">La captura tiene más intentos de conexión de los que se siguen por análisis: la regla vio solo los primeros.</p>{% endif %}
+  {% endcall %}
 </section>
 
 <script type="application/json" id="chart-data">{{ chart_data | tojson }}</script>

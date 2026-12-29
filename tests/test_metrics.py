@@ -1,6 +1,6 @@
 import pytest
 
-from app.metrics import compute_metrics
+from app.metrics import SynTracker, compute_metrics
 from app.parser import PacketRecord, iter_packets
 
 ETH_IP_UDP = 14 + 20 + 8
@@ -14,7 +14,7 @@ def metrics(scenario_pcap):
 
 
 def test_packet_count_and_duration(metrics):
-    assert metrics["capture"]["packets"] == 486
+    assert metrics["capture"]["packets"] == 579
     assert metrics["capture"]["duration_seconds"] == pytest.approx(60.0)
     assert metrics["capture"]["start"] == "2026-01-15T12:00:00.000Z"
     assert metrics["capture"]["end"] == "2026-01-15T12:01:00.000Z"
@@ -22,8 +22,9 @@ def test_packet_count_and_duration(metrics):
 
 def test_protocol_distribution(metrics):
     counts = {p["protocol"]: p["packets"] for p in metrics["protocols"]}
-    # 59 pares DNS (118) + 300 del pico + 2 UDP sobre IPv6
-    assert counts == {"UDP": 420, "TCP": 54, "ICMP": 8, "ARP": 2, "ICMPv6": 2}
+    # UDP: 59 pares DNS (118) + 300 del pico + 2 sobre IPv6.
+    # TCP: 45 de la sesión HTTPS + 10 HTTP + 3 sesiones TLS de 4 + 40 SYN del escaneo y sus 40 respuestas.
+    assert counts == {"UDP": 420, "TCP": 147, "ICMP": 8, "ARP": 2, "ICMPv6": 2}
     assert sum(p["percent_packets"] for p in metrics["protocols"]) == pytest.approx(100, abs=0.05)
     assert metrics["protocols"][0]["protocol"] == "UDP"  # ordenado por paquetes
 
@@ -54,8 +55,9 @@ def test_top_connections(metrics, synth_module):
     https = conns[1]
     # El origen es quien abrió la conexión (SYN del cliente), y ambos sentidos se agrupan.
     assert (https["src"], https["dport"], https["protocol"]) == (synth_module.CLIENT_A, 443, "TCP")
-    assert https["packets"] == 3 + 40 + 1
-    assert https["bytes"] == 40 * (ETH_IP_TCP + 1400) + 4 * ETH_IP_TCP
+    hello = synth_module.client_hello(synth_module.SNI_CLIENT_A, seed="client-a")
+    assert https["packets"] == 3 + 1 + 40 + 1
+    assert https["bytes"] == 40 * (ETH_IP_TCP + 1400) + 5 * ETH_IP_TCP + len(hello)
 
 
 def test_dns_summary(metrics, synth_module):
@@ -64,6 +66,40 @@ def test_dns_summary(metrics, synth_module):
     assert dns["responses"] == 59
     assert dns["nxdomain"] == 13
     assert dns["top_queries"][0] == {"name": synth_module.NORMAL_REPEATED_DOMAIN, "count": 5}
+
+
+def test_tls_summary(metrics, synth_module):
+    tls = metrics["tls"]
+    assert tls["client_hellos"] == synth_module.TLS_CLIENT_HELLOS
+    assert tls["with_sni"] == synth_module.TLS_CLIENT_HELLOS - 1  # una sesión fue directo a la IP
+    assert tls["unique_names"] == 2
+    assert tls["top_sni"] == [
+        {"name": synth_module.SNI_CLIENT_B, "count": synth_module.SNI_CLIENT_B_SESSIONS, "clients": 1},
+        {"name": synth_module.SNI_CLIENT_A, "count": 1, "clients": 1},
+    ]
+
+
+def _tcp(ts, src, dst, sport, dport, flags):
+    return PacketRecord(ts=ts, length=60, proto="TCP", src=src, dst=dst, sport=sport, dport=dport, tcp_flags=flags)
+
+
+def test_syn_tracker_counts_pure_syns_and_their_syn_acks():
+    t = SynTracker()
+    t.add(_tcp(2.0, "10.0.0.1", "10.0.0.2", 4000, 22, 0x02))  # SYN
+    t.add(_tcp(1.0, "10.0.0.1", "10.0.0.2", 4001, 22, 0x02))  # SYN repetido, más temprano
+    t.add(_tcp(2.1, "10.0.0.2", "10.0.0.1", 22, 4000, 0x12))  # SYN-ACK
+    t.add(_tcp(2.2, "10.0.0.1", "10.0.0.2", 4000, 80, 0x10))  # ACK suelto: no cuenta
+    t.add(_tcp(2.3, "10.0.0.2", "10.0.0.1", 443, 5000, 0x12))  # SYN-ACK sin SYN previo
+    assert t.first_seen == {("10.0.0.1", "10.0.0.2"): {22: 1.0}}
+    assert t.answered == {("10.0.0.1", "10.0.0.2", 22)}
+
+
+def test_syn_tracker_has_a_memory_cap():
+    t = SynTracker(max_entries=3)
+    for port in range(10):
+        t.add(_tcp(float(port), "10.0.0.1", "10.0.0.2", 4000, port, 0x02))
+    assert t.entries == 3 and t.truncated
+    assert sum(len(p) for p in t.first_seen.values()) == 3
 
 
 def test_traffic_peak(metrics, synth_module):

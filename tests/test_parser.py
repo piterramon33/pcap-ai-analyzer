@@ -13,6 +13,7 @@ from app.parser import (
     decode_packet,
     detect_format,
     iter_packets,
+    parse_client_hello_sni,
 )
 
 
@@ -132,8 +133,58 @@ def test_truncated_file_does_not_crash(scenario_pcap, tmp_path):
         n = sum(1 for _ in iter_packets(cut))
     except CaptureFormatError:
         return
-    assert 0 < n < 486
+    assert 0 < n < 579
 
 
 def test_max_packets_limit(scenario_pcap):
     assert sum(1 for _ in iter_packets(scenario_pcap, max_packets=10)) == 10
+
+
+def _tls_frame(payload: bytes, dport: int = 443) -> bytes:
+    return bytes(Ether() / IP(src="10.0.0.10", dst="192.0.2.10") / TCP(sport=50000, dport=dport, flags="PA") / Raw(payload))
+
+
+def test_sni_is_extracted_from_the_scenario(scenario_pcap, synth_module):
+    recs = [r for r in iter_packets(scenario_pcap) if r.tls_client_hello]
+    assert len(recs) == synth_module.TLS_CLIENT_HELLOS
+    # Los mismos valores que muestra tshark con tls.handshake.extensions_server_name.
+    assert [(r.src, r.sport, r.sni) for r in recs] == [
+        (synth_module.CLIENT_A, 50000, synth_module.SNI_CLIENT_A),
+        (synth_module.CLIENT_B, 50200, synth_module.SNI_CLIENT_B),
+        (synth_module.CLIENT_B, 50201, synth_module.SNI_CLIENT_B),
+        (synth_module.CLIENT_B, 50202, None),
+    ]
+
+
+def test_sni_works_on_any_port_and_keeps_tcp_flags(synth_module):
+    rec = decode_packet(_tls_frame(synth_module.client_hello("Mail.Example.ORG."), dport=8443), LINKTYPE_ETHERNET, 1.0, 0)
+    assert (rec.tls_client_hello, rec.sni, rec.tcp_flags) == (True, "mail.example.org", 0x18)
+
+
+def test_truncated_client_hello_never_crashes(synth_module):
+    hello = synth_module.client_hello("www.example.com")
+    results = set()
+    for cut in range(len(hello) + 1):
+        results.add(parse_client_hello_sni(hello[:cut]))
+        decode_packet(_tls_frame(hello[:cut]), LINKTYPE_ETHERNET, 1.0, 0)
+    assert results == {None, "www.example.com"}
+    assert parse_client_hello_sni(hello) == "www.example.com"
+
+
+def test_client_hello_without_sni_or_with_a_bad_name(synth_module):
+    assert parse_client_hello_sni(synth_module.client_hello(None)) is None
+    bad = synth_module.client_hello("aaaa.example").replace(b"aaaa", b"a\xffa\x00")
+    assert parse_client_hello_sni(bad) is None
+
+
+def test_non_tls_payload_is_not_a_client_hello():
+    for payload in (b"GET / HTTP/1.1\r\n", b"\x17\x03\x03\x00\x10" + b"\x00" * 16, b"\x16\x03\x03\x00\x04\x02\x00\x00\x00"):
+        rec = decode_packet(_tls_frame(payload), LINKTYPE_ETHERNET, 1.0, 0)
+        assert not rec.tls_client_hello and rec.sni is None
+
+
+def test_dns_over_tcp_is_still_parsed():
+    query = struct.pack("!HHHHHH", 7, 0x0100, 1, 0, 0, 0) + b"\x03www\x07example\x03com\x00\x00\x01\x00\x01"
+    raw = bytes(Ether() / IP(src="10.0.0.1", dst="10.0.0.53") / TCP(sport=5555, dport=53, flags="PA") / Raw(struct.pack("!H", len(query)) + query))
+    rec = decode_packet(raw, LINKTYPE_ETHERNET, 1.0, len(raw))
+    assert rec.dns is not None and rec.dns.qname == "www.example.com" and not rec.tls_client_hello

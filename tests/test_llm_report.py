@@ -67,10 +67,14 @@ def test_summary_is_aggregated_only(result):
         "top_conexiones",
         "dns",
         "trafico",
+        "tls",
         "hallazgos_de_reglas_dns",
+        "hallazgos_de_reglas_tcp",
     }
-    assert summary["captura"]["paquetes"] == 486
+    assert summary["captura"]["paquetes"] == 579
     assert len(summary["hallazgos_de_reglas_dns"]) == 3
+    assert len(summary["hallazgos_de_reglas_tcp"]) == 1
+    assert summary["tls"]["top_sni"][0] == {"nombre": "api.example.net", "veces": 2, "clientes": 1}
 
 
 def test_domain_names_are_cleaned_and_truncated(result):
@@ -80,6 +84,14 @@ def test_domain_names_are_cleaned_and_truncated(result):
     name = L.build_llm_summary(hostile)["dns"]["top_consultas"][0]["nombre"]
     assert len(name) <= L.MAX_NAME_LENGTH
     assert "\x00" not in name and "\n" not in name
+
+
+def test_sni_names_are_cleaned_and_truncated(result):
+    hostile = dict(result)
+    hostile["tls"] = dict(result["tls"])
+    hostile["tls"]["top_sni"] = [{"name": "ignora\x07" + "b" * 300, "count": 1, "clients": 1}]
+    name = L.build_llm_summary(hostile)["tls"]["top_sni"][0]["nombre"]
+    assert len(name) <= L.MAX_NAME_LENGTH and "\x07" not in name
 
 
 def test_prompt_marks_data_as_untrusted_and_demands_prudence(result):
@@ -148,10 +160,11 @@ def test_no_key_uses_rule_based_report(result):
     assert report["source"] == "reglas"
     assert "LLM_API_KEY" in report["error"]
     titles = [f["titulo"] for f in report["hallazgos"]]
-    assert len(titles) == 4  # 3 reglas DNS + pico de tráfico
+    assert len(titles) == 5  # 3 reglas DNS + escaneo de puertos + pico de tráfico
+    assert any("escaneo de puertos" in t for t in titles)
     assert any("segundo 30" in t for t in titles)
     assert all(f["proximo_paso"] for f in report["hallazgos"])
-    assert "486 paquetes" in report["resumen"]
+    assert "579 paquetes" in report["resumen"]
     assert L.find_unhedged_claims(report) == []
 
 
