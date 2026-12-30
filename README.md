@@ -250,6 +250,8 @@ En esa corrida, pyshark fue unas 400 veces más lento. Lo medí con 5 MB y no co
 
 Ninguno de estos tiempos incluye la carga de la Public Suffix List que usan las reglas de DNS: se hace una sola vez por proceso (la app la precarga al arrancar) y el script la mide y la muestra aparte.
 
+Las tablas se midieron antes de agregar el SNI de TLS y la regla de escaneo, que suman trabajo en cada paquete TCP, y antes de que el escenario sintético pasara de 486 a 579 paquetes. Si se vuelve a correr, los conteos de paquetes no van a coincidir exactamente y los tiempos pueden subir algo; no se volvieron a medir porque esta máquina no da tiempos estables.
+
 Para reproducirlas:
 
 ```powershell
@@ -273,7 +275,7 @@ Los tests generan sus propias capturas con el script sintético (escenario deter
 - **Métricas:** conteos, duración, protocolos, top IP, top conexiones, DNS, picos, pcap y pcapng con resultados idénticos, captura vacía y timestamps desordenados.
 - **Reglas de DNS:** un caso positivo y uno negativo por regla, los bordes de cada umbral y el dominio base.
 - **Regla de escaneo:** el escaneo del escenario, el borde del umbral, la ventana de tiempo, muchas conexiones al mismo puerto, pocos servicios que contestan y el tope de memoria.
-- **Parser:** VLAN, Raw IP, Linux SLL, fragmentos, paquetes truncados, DNS malformado o comprimido, igualdad con el disector DNS de Scapy, SNI de TLS (con y sin nombre, ClientHello cortado en cada byte, en cualquier puerto) y archivos no válidos. Los SNI del escenario coinciden con los que muestra `tshark` con `tls.handshake.extensions_server_name`.
+- **Parser:** VLAN, Raw IP, Linux SLL, fragmentos, paquetes truncados, DNS malformado o comprimido, igualdad con el disector DNS de Scapy, SNI de TLS (con y sin nombre, ClientHello cortado en cada byte, en cualquier puerto) y archivos no válidos. Aparte de los tests, verifiqué a mano con `tshark` (`tls.handshake.extensions_server_name`) que los SNI del escenario son los mismos que lee el parser y que no hay paquetes malformados.
 - **Robustez:** timestamps absurdos (0 o fuera de rango) sin cuelgues ni errores.
 - **Subida:** límite de tamaño (middleware y copia), extensión, firma, archivo vacío, captura corrupta y borrado del archivo en todos los casos, incluido un fallo inesperado.
 - **Informe:** qué se envía al modelo, limpieza de dominios y de nombres SNI, prompt, respuesta en bloque de código, errores, advertencia por afirmaciones categóricas e informe por reglas.

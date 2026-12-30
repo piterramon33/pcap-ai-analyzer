@@ -235,6 +235,8 @@ In that run pyshark was about 400 times slower. I used 5 MB rather than 50 becau
 
 None of these timings include loading the Public Suffix List used by the DNS rules: it happens once per process (the app preloads it at startup), and the script measures and prints it separately.
 
+The tables were measured before TLS SNI and the port-scan rule were added, which add work on every TCP packet, and before the synthetic scenario grew from 486 to 579 packets. A rerun will not match the packet counts exactly and timings may be somewhat higher; they were not re-measured because this machine does not give stable timings.
+
 To reproduce:
 
 ```powershell
@@ -258,7 +260,7 @@ Tests generate their own captures with the synthetic script (a deterministic 579
 - **Metrics:** counts, duration, protocols, top IPs, top connections, DNS, peaks, identical pcap/pcapng results, empty capture and unordered timestamps.
 - **DNS rules:** one positive and one negative case per rule, the edge of every threshold, and the base domain.
 - **Port-scan rule:** the scenario's scan, the threshold edge, the time window, many connections to one port, a few answering services and the memory cap.
-- **Parser:** VLAN, Raw IP, Linux SLL, fragments, truncated frames, malformed or compressed DNS, agreement with Scapy's DNS dissector, TLS SNI (with and without a name, a ClientHello cut at every byte, any port) and invalid files. The scenario's SNI values match what `tshark` shows for `tls.handshake.extensions_server_name`.
+- **Parser:** VLAN, Raw IP, Linux SLL, fragments, truncated frames, malformed or compressed DNS, agreement with Scapy's DNS dissector, TLS SNI (with and without a name, a ClientHello cut at every byte, any port) and invalid files. Outside the test suite, I checked by hand with `tshark` (`tls.handshake.extensions_server_name`) that the scenario's SNI values are the same ones the parser reads, and that no packet is malformed.
 - **Robustness:** absurd timestamps (0 or out of range) cause no hang or error.
 - **Upload:** size limit (middleware and copy), extension, signature, empty file, corrupt capture, and file deletion in every case, including an unexpected crash.
 - **Report:** what is sent to the model, domain and SNI name cleaning, the prompt, replies inside code fences, errors, the categorical-claim warning and the rule-based report.
