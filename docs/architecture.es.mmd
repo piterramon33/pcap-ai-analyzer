@@ -5,7 +5,7 @@ flowchart TB
         UP --> TMP[("archivo temporal")]
         TMP --> P["parser.iter_packets<br/>Scapy RawPcapReader<br/>cabeceras y DNS con struct"]
         P --> M["metrics<br/>una pasada en streaming"]
-        P --> D["dns_rules, scan_rules<br/>4 reglas con umbrales"]
+        P --> D["dns_rules, scan_rules<br/>5 reglas con umbrales"]
         M --> R["resultado agregado"]
         D --> R
         R -.->|"se borra (finally)"| TMP

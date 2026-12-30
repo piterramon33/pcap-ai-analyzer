@@ -6,7 +6,7 @@
 
 [Español](README.md) · **English**
 
-AI-assisted network capture analyzer. Upload a `.pcap` or `.pcapng` file and the app shows traffic metrics and the sites contacted over TLS, flags unusual DNS patterns and possible port scans with simple, explained rules, and produces a Spanish-language report from an LLM. The report contains findings, a severity and a next verification step for each.
+AI-assisted network capture analyzer. Upload a `.pcap` or `.pcapng` file and the app shows traffic metrics and the sites contacted over TLS, flags unusual DNS patterns, possible port scans and periodic connections with simple, explained rules, and produces a Spanish-language report from an LLM. The report contains findings, a severity and a next verification step for each.
 
 The model **only receives an aggregated JSON summary**, never packets. It is also required to use cautious language ("possible", "requires verification").
 
@@ -21,7 +21,7 @@ The model **only receives an aggregated JSON summary**, never packets. It is als
 | Upload | `.pcap` and `.pcapng`, configurable size limit (100 MB by default). Extension and magic bytes are validated. The file is deleted when the analysis finishes, also when it fails. |
 | Metrics | Packet count, bytes, duration, protocol distribution, top 10 IPs by bytes, top 10 connections (IP, port, protocol), top DNS queries, top sites contacted over TLS (SNI) and per-second traffic peaks. |
 | DNS | Three simple, explained rules: very long domain names, high NXDOMAIN rate per client, and many queries to the same domain in a short time. |
-| TCP | One possible-port-scan rule: a source trying to connect to many ports of the same host in a short time, with how many of them answered. |
+| TCP | Two rules: possible port scan (a source trying to connect to many ports of the same host in a short time, with how many of them answered) and periodic connections (a source connecting to the same destination at almost regular intervals). |
 | Report | LLM through any OpenAI-compatible API (OpenRouter by default). Without a key, or if the LLM fails, a deterministic rule-based report with the same structure is shown. |
 | View | One page with tables and two Chart.js charts: protocols, and bytes per second with peaks highlighted. |
 | API | `POST /api/analyze` returns everything as JSON. |
@@ -40,7 +40,7 @@ The GIF at the top walks through the home page and the example report (the "Ver 
 
 ## Architecture
 
-<p align="center"><img src="docs/architecture.en.svg" alt="Architecture diagram: upload, parser, metrics, DNS and scan rules, LLM summary and report" width="620"></p>
+<p align="center"><img src="docs/architecture.en.svg" alt="Architecture diagram: upload, parser, metrics, DNS and TCP rules, LLM summary and report" width="620"></p>
 
 Editable diagram source (Mermaid): [`docs/architecture.en.mmd`](docs/architecture.en.mmd).
 
@@ -184,15 +184,18 @@ Thresholds are named constants in [`app/dns_rules.py`](app/dns_rules.py). Each f
 
 Severities are in Spanish in the UI: `baja` = low, `media` = medium, `alta` = high. The base domain comes from the [Public Suffix List](https://publicsuffix.org/), using the copy bundled with the `publicsuffixlist` package (no network): `www.example.com` → `example.com`, `mail.empresa.com.ar` → `empresa.com.ar`. The list's private section is included, so each user of a shared service counts separately (`x.user1.github.io` → `user1.github.io`) instead of all adding up to a false burst to `github.io`.
 
-## Port-scan rule
+## TCP rules
 
 Thresholds are named constants in [`app/scan_rules.py`](app/scan_rules.py).
 
 | Rule | Fires when... | Severity | Why it matters |
 |---|---|---|---|
 | Possible port scan | A source sends SYNs (without ACK) to ≥ 25 distinct TCP ports of the same host within 60 s (sliding window). | `alta` from 100 ports, otherwise `media`. | It is the pattern of a scan, but monitoring tools or an authorized vulnerability scanner produce it too. |
+| Periodic connections | A source opens ≥ 8 new TCP connections to the same host and port, and ≥ 80 % of the intervals between them are within ±20 % of the median, which must be 2 s or more. | `media` from 20 connections, otherwise `baja`. | A program reporting back to a server leaves this pattern, but so do update checks, monitoring agents or a mail client polling every few minutes. |
 
 The evidence says how many ports answered with SYN-ACK and which ones. Almost no answers can mean the ports are closed, or that the capture did not record the replies. Many connections to the same port (a browser opening several to 443) do not count, because the rule looks at distinct ports. So that a SYN flood cannot exhaust memory, at most 200,000 source, destination and port combinations are tracked; when the cap is reached, the page says so.
+
+For periodic connections, a new connection is a SYN without ACK; a repeated SYN with the same source port is a retransmission and does not count. Comparing against the median with a tolerance lets through the random jitter these programs usually add and the odd missed connection. The evidence includes the median, the shortest and longest interval, and how many intervals are regular. A short capture only shows fast patterns: something that connects every five minutes needs about 40 minutes of capture to reach 8 connections.
 
 ## LLM report
 
@@ -235,7 +238,7 @@ In that run pyshark was about 400 times slower. I used 5 MB rather than 50 becau
 
 None of these timings include loading the Public Suffix List used by the DNS rules: it happens once per process (the app preloads it at startup), and the script measures and prints it separately.
 
-The tables were measured before TLS SNI and the port-scan rule were added, which add work on every TCP packet, and before the synthetic scenario grew from 486 to 579 packets. A rerun will not match the packet counts exactly and timings may be somewhat higher; they were not re-measured because this machine does not give stable timings.
+The tables were measured before TLS SNI and the TCP rules were added, which add work on every TCP packet, and before the synthetic scenario grew from 486 to 627 packets. A rerun will not match the packet counts exactly and timings may be somewhat higher; they were not re-measured because this machine does not give stable timings.
 
 To reproduce:
 
@@ -255,11 +258,11 @@ pyshark is measured only when requested with `--with-pyshark` and both `pyshark`
 python -m pytest
 ```
 
-Tests generate their own captures with the synthetic script (a deterministic 579-packet, 60-second scenario) and compare against hand-computed expected values. They cover:
+Tests generate their own captures with the synthetic script (a deterministic 627-packet, 60-second scenario) and compare against hand-computed expected values. They cover:
 
 - **Metrics:** counts, duration, protocols, top IPs, top connections, DNS, peaks, identical pcap/pcapng results, empty capture and unordered timestamps.
 - **DNS rules:** one positive and one negative case per rule, the edge of every threshold, and the base domain.
-- **Port-scan rule:** the scenario's scan, the threshold edge, the time window, many connections to one port, a few answering services and the memory cap.
+- **TCP rules:** for the port scan, the scenario's scan, the threshold edge, the time window, many connections to one port, a few answering services and the memory cap. For periodic connections, the scenario's pattern, the threshold edge, a missed connection, irregular connections, fast bursts, retransmissions and severity.
 - **Parser:** VLAN, Raw IP, Linux SLL, fragments, truncated frames, malformed or compressed DNS, agreement with Scapy's DNS dissector, TLS SNI (with and without a name, a ClientHello cut at every byte, any port) and invalid files. Outside the test suite, I checked by hand with `tshark` (`tls.handshake.extensions_server_name`) that the scenario's SNI values are the same ones the parser reads, and that no packet is malformed.
 - **Robustness:** absurd timestamps (0 or out of range) cause no hang or error.
 - **Upload:** size limit (middleware and copy), extension, signature, empty file, corrupt capture, and file deletion in every case, including an unexpected crash.
@@ -279,7 +282,7 @@ pcap-ai-analyzer/
 │   ├── parser.py          # streaming reader (Scapy RawPcapReader + struct)
 │   ├── metrics.py         # single-pass metrics
 │   ├── dns_rules.py       # 3 DNS rules with named thresholds
-│   ├── scan_rules.py      # possible-port-scan rule
+│   ├── scan_rules.py      # TCP rules: port scan and periodic connections
 │   ├── analysis.py        # parser -> metrics -> rules
 │   ├── demo.py            # demo-mode limits
 │   ├── example.py         # example analysis (/ejemplo)
@@ -298,12 +301,13 @@ pcap-ai-analyzer/
 
 ## Limitations
 
-- **No malware detection.** The rules flag patterns *consistent with* DNS tunneling, DGAs or a port scan, which also show up in legitimate services (CDNs, antivirus, telemetry). Every finding is a hypothesis to verify.
+- **No malware detection.** The rules flag patterns *consistent with* DNS tunneling, DGAs, a port scan or a program reporting back, which also show up in legitimate services (CDNs, antivirus, telemetry). Every finding is a hypothesis to verify.
 - **The LLM can be wrong.** Cautious language is requested and checked, but the model can still misread the summary. The categorical-claim check is a pattern list, not a guarantee.
 - **IPs and domains leave the machine.** The summary has no packets, but it does contain IP addresses and domain names, which are sent to the LLM provider. For sensitive captures, leave `LLM_API_KEY` empty or point `LLM_BASE_URL` at a self-hosted OpenAI-compatible endpoint.
 - **No encrypted content.** No TLS decryption or payload inspection. Protocols are classified by header, not by application.
 - **SNI from the first segment only.** If the ClientHello is split across several TCP segments (browsers sending post-quantum key shares do this) and the name lands in the second one, it is missed. It is also missed when the SNI is encrypted (ECH). QUIC (HTTP/3 over UDP) is not analyzed.
 - **Vertical TCP scans only.** The rule looks at one source against one host. It does not flag a sweep of one port across many hosts, UDP scans, or scans slower than the 60 s window.
+- **Periodic connections over TCP only.** New connections are counted: a program that reuses one connection, or reports over UDP, DNS or QUIC, is not seen. Known and unknown destinations are not told apart either; that is left to verification.
 - **DNS on port 53 only.** DoH, DoT and mDNS are not analyzed. For DNS over TCP only the first message of each segment is read.
 - **Dated suffix list.** The Public Suffix List is the one bundled with the installed `publicsuffixlist` version; updating it means upgrading the package. Reserved TLDs missing from the list (`.example`, `.test`) are treated as one-label suffixes.
 - **Fixed thresholds.** Rule thresholds are reasonable for a typical capture, but they do not adapt to each network's baseline.

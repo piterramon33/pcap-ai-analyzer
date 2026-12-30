@@ -5,7 +5,7 @@ flowchart TB
         UP --> TMP[("temp file")]
         TMP --> P["parser.iter_packets<br/>Scapy RawPcapReader<br/>headers and DNS via struct"]
         P --> M["metrics<br/>single streaming pass"]
-        P --> D["dns_rules, scan_rules<br/>4 threshold rules"]
+        P --> D["dns_rules, scan_rules<br/>5 threshold rules"]
         M --> R["aggregated result"]
         D --> R
         R -.->|"deleted (finally)"| TMP

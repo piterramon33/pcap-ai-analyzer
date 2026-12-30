@@ -6,7 +6,7 @@
 
 **Español** · [English](README.en.md)
 
-Analizador de capturas de red con IA. Subís un archivo `.pcap` o `.pcapng` y la aplicación muestra métricas de tráfico y los sitios contactados por TLS, marca patrones de DNS poco habituales y posibles escaneos de puertos con reglas explicadas, y genera un informe en castellano con un LLM. El informe trae hallazgos, severidad y un próximo paso de verificación.
+Analizador de capturas de red con IA. Subís un archivo `.pcap` o `.pcapng` y la aplicación muestra métricas de tráfico y los sitios contactados por TLS, marca patrones de DNS poco habituales y posibles escaneos de puertos y conexiones periódicas con reglas explicadas, y genera un informe en castellano con un LLM. El informe trae hallazgos, severidad y un próximo paso de verificación.
 
 Al modelo **solo le llega un resumen agregado en JSON**, nunca paquetes. Además se le exige lenguaje prudente: *posible*, *requiere verificación*.
 
@@ -22,7 +22,7 @@ Al modelo **solo le llega un resumen agregado en JSON**, nunca paquetes. Además
 - [Modo demo y Docker](#modo-demo-y-docker)
 - [Cómo se calculan las métricas](#cómo-se-calculan-las-métricas)
 - [Reglas de DNS](#reglas-de-dns)
-- [Regla de escaneo de puertos](#regla-de-escaneo-de-puertos)
+- [Reglas de TCP](#reglas-de-tcp)
 - [Informe con LLM](#informe-con-llm)
 - [Por qué Scapy (y no pyshark)](#por-qué-scapy-y-no-pyshark)
 - [Tests](#tests)
@@ -36,7 +36,7 @@ Al modelo **solo le llega un resumen agregado en JSON**, nunca paquetes. Además
 | Subida | `.pcap` y `.pcapng`, límite configurable (100 MB por defecto). Se valida la extensión y la firma (magic bytes). El archivo se borra al terminar el análisis, también si falla. |
 | Métricas | Cantidad de paquetes, bytes, duración, distribución por protocolo, top 10 IP por bytes, top 10 conexiones (IP, puerto, protocolo), top consultas DNS, top sitios contactados por TLS (SNI) y picos de tráfico por segundo. |
 | DNS | Tres reglas simples y explicadas: dominios muy largos, alta tasa de NXDOMAIN por cliente y muchas consultas a un mismo dominio en poco tiempo. |
-| TCP | Una regla de posible escaneo de puertos: un origen que intenta conectarse a muchos puertos de un mismo destino en poco tiempo, con cuántos contestaron. |
+| TCP | Dos reglas: posible escaneo de puertos (un origen que intenta conectarse a muchos puertos de un mismo destino en poco tiempo, con cuántos contestaron) y conexiones periódicas (un origen que se conecta a un mismo destino a intervalos casi regulares). |
 | Informe | LLM vía API compatible con OpenAI (OpenRouter por defecto). Sin clave, o si el LLM falla, se arma un informe determinístico con las reglas, con la misma estructura. |
 | Vista | Página con tablas y dos gráficos (Chart.js): protocolos y bytes por segundo, con los picos resaltados. |
 | API | `POST /api/analyze` devuelve todo en JSON. |
@@ -55,7 +55,7 @@ El GIF del principio recorre la portada y el informe de ejemplo (botón "Ver eje
 
 ## Arquitectura
 
-<p align="center"><img src="docs/architecture.es.svg" alt="Diagrama de arquitectura: subida, parser, métricas, reglas de DNS y de escaneo, resumen para el LLM e informe" width="620"></p>
+<p align="center"><img src="docs/architecture.es.svg" alt="Diagrama de arquitectura: subida, parser, métricas, reglas de DNS y de TCP, resumen para el LLM e informe" width="620"></p>
 
 Fuente editable del diagrama (Mermaid): [`docs/architecture.es.mmd`](docs/architecture.es.mmd).
 
@@ -199,15 +199,18 @@ Los umbrales son constantes con nombre en [`app/dns_rules.py`](app/dns_rules.py)
 
 El "dominio base" sale de la [Public Suffix List](https://publicsuffix.org/), con la copia que trae el paquete `publicsuffixlist` (no usa la red): `www.example.com` → `example.com`, `mail.empresa.com.ar` → `empresa.com.ar`. Incluye la sección privada de la lista, así que cada usuario de un servicio compartido cuenta aparte (`x.user1.github.io` → `user1.github.io`) y no se suman todos en una falsa ráfaga a `github.io`.
 
-## Regla de escaneo de puertos
+## Reglas de TCP
 
 Los umbrales son constantes con nombre en [`app/scan_rules.py`](app/scan_rules.py).
 
 | Regla | Se dispara si... | Severidad | Por qué importa |
 |---|---|---|---|
 | Posible escaneo de puertos | Un origen manda SYN (sin ACK) a ≥ 25 puertos TCP distintos de un mismo destino dentro de 60 s (ventana deslizante). | `alta` desde 100 puertos; si no, `media`. | Es el patrón de un escaneo, pero también lo producen el monitoreo o un escáner de vulnerabilidades autorizado. |
+| Conexiones periódicas | Un origen abre ≥ 8 conexiones TCP nuevas a un mismo destino y puerto, y ≥ 80 % de los intervalos entre ellas están a ±20 % de la mediana, que tiene que ser de 2 s o más. | `media` desde 20 conexiones; si no, `baja`. | Un programa que se reporta solo a un servidor deja este patrón, pero también los chequeos de actualizaciones, el monitoreo o un cliente de correo que consulta cada tantos minutos. |
 
 La evidencia dice cuántos puertos contestaron con SYN-ACK y cuáles. Que casi ninguno conteste puede significar que están cerrados o que la captura no registró las respuestas. Muchas conexiones al mismo puerto (un navegador abriendo varias al 443) no cuentan, porque se mira la cantidad de puertos distintos. Para que una inundación de SYN no agote la memoria, se siguen como máximo 200.000 combinaciones de origen, destino y puerto; si se llega al tope, la página lo avisa.
+
+Para las conexiones periódicas, una conexión nueva es un SYN sin ACK; un SYN repetido con el mismo puerto de origen es una retransmisión y no cuenta. Comparar contra la mediana con una tolerancia deja pasar la variación al azar que suelen agregar estos programas y alguna conexión perdida. La evidencia trae la mediana, el intervalo más corto y el más largo, y cuántos intervalos son regulares. En una captura corta solo se ven los patrones rápidos: algo que se conecta cada cinco minutos necesita unos 40 minutos de captura para juntar 8 conexiones.
 
 ## Informe con LLM
 
@@ -250,7 +253,7 @@ En esa corrida, pyshark fue unas 400 veces más lento. Lo medí con 5 MB y no co
 
 Ninguno de estos tiempos incluye la carga de la Public Suffix List que usan las reglas de DNS: se hace una sola vez por proceso (la app la precarga al arrancar) y el script la mide y la muestra aparte.
 
-Las tablas se midieron antes de agregar el SNI de TLS y la regla de escaneo, que suman trabajo en cada paquete TCP, y antes de que el escenario sintético pasara de 486 a 579 paquetes. Si se vuelve a correr, los conteos de paquetes no van a coincidir exactamente y los tiempos pueden subir algo; no se volvieron a medir porque esta máquina no da tiempos estables.
+Las tablas se midieron antes de agregar el SNI de TLS y las reglas de TCP, que suman trabajo en cada paquete TCP, y antes de que el escenario sintético pasara de 486 a 627 paquetes. Si se vuelve a correr, los conteos de paquetes no van a coincidir exactamente y los tiempos pueden subir algo; no se volvieron a medir porque esta máquina no da tiempos estables.
 
 Para reproducirlas:
 
@@ -270,11 +273,11 @@ pyshark solo se mide si se pide con `--with-pyshark` y además están instalados
 python -m pytest
 ```
 
-Los tests generan sus propias capturas con el script sintético (escenario determinístico de 579 paquetes en 60 s) y comparan contra valores esperados calculados a mano. Cubren:
+Los tests generan sus propias capturas con el script sintético (escenario determinístico de 627 paquetes en 60 s) y comparan contra valores esperados calculados a mano. Cubren:
 
 - **Métricas:** conteos, duración, protocolos, top IP, top conexiones, DNS, picos, pcap y pcapng con resultados idénticos, captura vacía y timestamps desordenados.
 - **Reglas de DNS:** un caso positivo y uno negativo por regla, los bordes de cada umbral y el dominio base.
-- **Regla de escaneo:** el escaneo del escenario, el borde del umbral, la ventana de tiempo, muchas conexiones al mismo puerto, pocos servicios que contestan y el tope de memoria.
+- **Reglas de TCP:** para el escaneo, el del escenario, el borde del umbral, la ventana de tiempo, muchas conexiones al mismo puerto, pocos servicios que contestan y el tope de memoria. Para las conexiones periódicas, las del escenario, el borde del umbral, una conexión perdida, conexiones irregulares, ráfagas rápidas, retransmisiones y la severidad.
 - **Parser:** VLAN, Raw IP, Linux SLL, fragmentos, paquetes truncados, DNS malformado o comprimido, igualdad con el disector DNS de Scapy, SNI de TLS (con y sin nombre, ClientHello cortado en cada byte, en cualquier puerto) y archivos no válidos. Aparte de los tests, verifiqué a mano con `tshark` (`tls.handshake.extensions_server_name`) que los SNI del escenario son los mismos que lee el parser y que no hay paquetes malformados.
 - **Robustez:** timestamps absurdos (0 o fuera de rango) sin cuelgues ni errores.
 - **Subida:** límite de tamaño (middleware y copia), extensión, firma, archivo vacío, captura corrupta y borrado del archivo en todos los casos, incluido un fallo inesperado.
@@ -294,7 +297,7 @@ pcap-ai-analyzer/
 │   ├── parser.py          # lectura en streaming (Scapy RawPcapReader + struct)
 │   ├── metrics.py         # métricas en una pasada
 │   ├── dns_rules.py       # 3 reglas de DNS con umbrales con nombre
-│   ├── scan_rules.py      # regla de posible escaneo de puertos
+│   ├── scan_rules.py      # reglas de TCP: escaneo de puertos y conexiones periódicas
 │   ├── analysis.py        # orquesta parser -> métricas -> reglas
 │   ├── demo.py            # límites del modo demo
 │   ├── example.py         # análisis de ejemplo (/ejemplo)
@@ -313,12 +316,13 @@ pcap-ai-analyzer/
 
 ## Limitaciones
 
-- **No detecta malware.** Las reglas marcan patrones *compatibles con* túneles DNS, DGA o un escaneo de puertos, que también aparecen en servicios legítimos (CDN, antivirus, telemetría). Cada hallazgo es una hipótesis a verificar.
+- **No detecta malware.** Las reglas marcan patrones *compatibles con* túneles DNS, DGA, un escaneo de puertos o un programa que se reporta solo, que también aparecen en servicios legítimos (CDN, antivirus, telemetría). Cada hallazgo es una hipótesis a verificar.
 - **El LLM puede equivocarse.** Aunque se le pide prudencia y se controla la respuesta, puede malinterpretar el resumen. El control de afirmaciones categóricas es una lista de patrones, no una garantía.
 - **IP y dominios salen hacia el proveedor del LLM.** El resumen no lleva paquetes, pero sí direcciones IP y nombres de dominio. Si la captura es sensible, dejá `LLM_API_KEY` vacía o usá un endpoint propio compatible con OpenAI (`LLM_BASE_URL`).
 - **Sin contenido cifrado.** No hay descifrado de TLS ni inspección de payloads. Los protocolos se clasifican por cabecera, no por aplicación.
 - **SNI solo en el primer segmento.** Si el ClientHello llega partido en varios segmentos TCP (pasa con navegadores que mandan claves poscuánticas) y el nombre queda en el segundo, no se ve. Tampoco se ve si el SNI va cifrado (ECH). QUIC (HTTP/3 sobre UDP) tampoco se analiza.
 - **Escaneo solo vertical y sobre TCP.** La regla mira un origen contra un destino. No marca un barrido de un mismo puerto en muchas máquinas, escaneos UDP ni escaneos más lentos que la ventana de 60 s.
+- **Conexiones periódicas solo por TCP.** Se cuentan conexiones nuevas: si un programa reutiliza la misma conexión, o se reporta por UDP, DNS o QUIC, no se ve. Tampoco distingue destinos conocidos de desconocidos; eso queda para la verificación.
 - **DNS solo en puerto 53.** No se analizan DoH, DoT ni mDNS. En DNS sobre TCP solo se lee el primer mensaje de cada segmento.
 - **Lista de sufijos con fecha.** La Public Suffix List es la que viene con la versión instalada de `publicsuffixlist`; para actualizarla hay que actualizar el paquete. Los TLD reservados que no figuran en la lista (`.example`, `.test`) se tratan como sufijos de un nivel.
 - **Umbrales fijos.** Los valores de las reglas son razonables para una captura típica, pero no se adaptan al tráfico habitual de cada red.
