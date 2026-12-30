@@ -14,7 +14,7 @@ def metrics(scenario_pcap):
 
 
 def test_packet_count_and_duration(metrics):
-    assert metrics["capture"]["packets"] == 579
+    assert metrics["capture"]["packets"] == 627
     assert metrics["capture"]["duration_seconds"] == pytest.approx(60.0)
     assert metrics["capture"]["start"] == "2026-01-15T12:00:00.000Z"
     assert metrics["capture"]["end"] == "2026-01-15T12:01:00.000Z"
@@ -23,8 +23,9 @@ def test_packet_count_and_duration(metrics):
 def test_protocol_distribution(metrics):
     counts = {p["protocol"]: p["packets"] for p in metrics["protocols"]}
     # UDP: 59 pares DNS (118) + 300 del pico + 2 sobre IPv6.
-    # TCP: 45 de la sesión HTTPS + 10 HTTP + 3 sesiones TLS de 4 + 40 SYN del escaneo y sus 40 respuestas.
-    assert counts == {"UDP": 420, "TCP": 147, "ICMP": 8, "ARP": 2, "ICMPv6": 2}
+    # TCP: 45 de la sesión HTTPS + 10 HTTP + 3 sesiones TLS de 4 + 40 SYN del escaneo y sus 40 respuestas
+    # + 12 conexiones periódicas de 4.
+    assert counts == {"UDP": 420, "TCP": 195, "ICMP": 8, "ARP": 2, "ICMPv6": 2}
     assert sum(p["percent_packets"] for p in metrics["protocols"]) == pytest.approx(100, abs=0.05)
     assert metrics["protocols"][0]["protocol"] == "UDP"  # ordenado por paquetes
 
@@ -92,6 +93,22 @@ def test_syn_tracker_counts_pure_syns_and_their_syn_acks():
     t.add(_tcp(2.3, "10.0.0.2", "10.0.0.1", 443, 5000, 0x12))  # SYN-ACK sin SYN previo
     assert t.first_seen == {("10.0.0.1", "10.0.0.2"): {22: 1.0}}
     assert t.answered == {("10.0.0.1", "10.0.0.2", 22)}
+
+
+def test_syn_tracker_records_connection_starts_without_retransmissions():
+    t = SynTracker()
+    t.add(_tcp(1.0, "10.0.0.1", "10.0.0.2", 4000, 443, 0x02))
+    t.add(_tcp(2.0, "10.0.0.1", "10.0.0.2", 4000, 443, 0x02))  # retransmisión: mismo puerto de origen
+    t.add(_tcp(6.0, "10.0.0.1", "10.0.0.2", 4001, 443, 0x02))
+    t.add(_tcp(6.1, "10.0.0.2", "10.0.0.1", 443, 4001, 0x12))  # SYN-ACK: no es un inicio
+    assert t.starts == {("10.0.0.1", "10.0.0.2", 443): [1.0, 6.0]}
+
+
+def test_connection_starts_have_a_memory_cap():
+    t = SynTracker(max_starts=2)
+    for i in range(5):
+        t.add(_tcp(float(i), "10.0.0.1", "10.0.0.2", 4000 + i, 443, 0x02))
+    assert t.start_entries == 2 and t.truncated
 
 
 def test_syn_tracker_has_a_memory_cap():

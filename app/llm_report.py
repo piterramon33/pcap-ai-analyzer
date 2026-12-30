@@ -86,6 +86,11 @@ NEXT_STEPS = {
         "autorizada; si no lo es, revisar en el origen qué proceso abre esas conexiones y en el destino "
         "qué servicios contestaron."
     ),
+    "beaconing": (
+        "Identificar en el origen qué proceso abre esas conexiones (por ejemplo con netstat o los registros "
+        "del endpoint) y confirmar si el destino es un servicio conocido, como un servidor de actualizaciones "
+        "o de monitoreo."
+    ),
     "traffic_peak": (
         "Filtrar la captura en ese segundo (por ejemplo en Wireshark con frame.time) para ver qué "
         "conexión domina el pico y si coincide con una tarea esperada (backup, actualización)."
@@ -291,6 +296,12 @@ def _evidence_text(finding: dict) -> str:
             f"en {_fmt_num(ev['window_seconds'])} s; contestaron con SYN-ACK {ev['ports_answered']} "
             f"(puertos: {answered})."
         )
+    if rule == "beaconing":
+        return (
+            f"{ev['connections']} conexiones nuevas de {ev['source']} a {ev['target']} en {_fmt_num(ev['span_seconds'])} s, "
+            f"cada {_fmt_num(ev['median_interval_seconds'])} s en mediana ({ev['regular_intervals']} intervalos "
+            f"regulares, entre {_fmt_num(ev['min_interval_seconds'])} y {_fmt_num(ev['max_interval_seconds'])} s)."
+        )
     return json.dumps(_clean_evidence(ev), ensure_ascii=False)
 
 
@@ -335,7 +346,7 @@ def build_rule_based_report(result: dict) -> dict:
         + (
             f"Las reglas automáticas marcaron {n} punto(s) a revisar; son posibles anomalías que requieren verificación."
             if n
-            else "Las reglas automáticas no marcaron anomalías de DNS, escaneos de puertos ni picos destacados."
+            else "Las reglas automáticas no marcaron anomalías de DNS, escaneos de puertos, conexiones periódicas ni picos destacados."
         )
     )
     return {

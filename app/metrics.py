@@ -17,8 +17,11 @@ Definiciones (también en el README):
   cliente es quien manda el ClientHello.
 * **SYN**: para la regla de escaneo se guarda, por cada par (origen, destino),
   el primer instante en que el origen mandó un SYN sin ACK a cada puerto, y
-  qué puertos contestaron con SYN-ACK. Hay un tope de entradas para que una
-  inundación de SYN no agote la memoria.
+  qué puertos contestaron con SYN-ACK. Para la regla de conexiones periódicas
+  se guarda además el instante de cada conexión nueva por (origen, destino,
+  puerto); un SYN repetido con el mismo puerto de origen es una
+  retransmisión y no cuenta. Hay topes de entradas para que una inundación
+  de SYN no agote la memoria.
 """
 
 from __future__ import annotations
@@ -35,17 +38,33 @@ TOP_N = 10
 TOP_PEAKS = 5
 MAX_SERIES_POINTS = 600
 MAX_SYN_ENTRIES = 200_000  # pares (origen, destino, puerto) que se siguen para la regla de escaneo
+MAX_START_ENTRIES = 500_000  # inicios de conexión que se guardan para la regla de conexiones periódicas
 
 
 class SynTracker:
-    """SYN sin ACK por (origen, destino, puerto) y cuáles recibieron SYN-ACK."""
+    """SYN sin ACK por (origen, destino, puerto), cuáles recibieron SYN-ACK y cuándo empezó cada conexión."""
 
-    def __init__(self, max_entries: int = MAX_SYN_ENTRIES) -> None:
+    def __init__(self, max_entries: int = MAX_SYN_ENTRIES, max_starts: int = MAX_START_ENTRIES) -> None:
         self.max_entries = max_entries
+        self.max_starts = max_starts
         self.first_seen: dict[tuple[str, str], dict[int, float]] = {}
         self.answered: set[tuple[str, str, int]] = set()  # (origen del SYN, destino, puerto)
+        self.starts: dict[tuple[str, str, int], list[float]] = {}  # (origen, destino, puerto) -> instantes
+        self._last_sport: dict[tuple[str, str, int], int | None] = {}
         self.entries = 0
+        self.start_entries = 0
         self.truncated = False
+
+    def _add_start(self, rec: PacketRecord) -> None:
+        key = (rec.src, rec.dst, rec.dport)
+        if self._last_sport.get(key, -1) == rec.sport:
+            return  # retransmisión del mismo SYN
+        if self.start_entries >= self.max_starts:
+            self.truncated = True
+            return
+        self._last_sport[key] = rec.sport
+        self.starts.setdefault(key, []).append(rec.ts)
+        self.start_entries += 1
 
     def add(self, rec: PacketRecord) -> None:
         flags = rec.tcp_flags
@@ -56,6 +75,7 @@ class SynTracker:
             if ports is not None and rec.sport in ports:
                 self.answered.add((rec.dst, rec.src, rec.sport))
             return
+        self._add_start(rec)
         ports = self.first_seen.get((rec.src, rec.dst))
         if ports is not None and rec.dport in ports:
             if rec.ts < ports[rec.dport]:

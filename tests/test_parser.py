@@ -133,7 +133,7 @@ def test_truncated_file_does_not_crash(scenario_pcap, tmp_path):
         n = sum(1 for _ in iter_packets(cut))
     except CaptureFormatError:
         return
-    assert 0 < n < 579
+    assert 0 < n < 627
 
 
 def test_max_packets_limit(scenario_pcap):

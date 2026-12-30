@@ -32,6 +32,7 @@ def test_report_page_renders_tables_and_charts(client, scenario_pcap):
         "api.example.net",
         "Reglas de TCP",
         "Posible escaneo de puertos de 10.0.0.99 hacia 10.0.0.20",
+        "Conexiones periódicas de 10.0.0.44 hacia 198.51.100.77:443",
         'id="protocolChart"',
         'id="trafficChart"',
         'id="chart-data"',

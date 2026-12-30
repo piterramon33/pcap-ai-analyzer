@@ -3,32 +3,38 @@
   "warning": null,
   "error": null,
   "source": "llm",
-  "resumen": "La captura de red de un minuto muestra un predominio del tráfico UDP (72.54%) sobre TCP (25.39%), con un volumen total de 394,851 bytes y un pico significativo de tráfico centrado en el segundo 30. Se registraron diversas conexiones activas hacia servicios externos, así como actividad DNS relevante que incluye múltiples consultas a dominios bajo dominios como burst.example y tunnel.example. Asimismo, se observó un patrón de consultas variadas y posibles indicios de sondeos de puertos entre direcciones internas.",
+  "resumen": "La captura de red de un minuto muestra predominio de tráfico UDP y TCP, con un pico significativo en el segundo 30 impulsado por una conexión específica entre 10.0.0.12 y 203.0.113.50. Se identificaron varios patrones anómalos en el tráfico DNS, incluyendo ráfagas de consultas a subdominios únicos, nombres largos y una alta tasa de respuestas NXDOMAIN. Asimismo, se detectó un posible escaneo de puertos y conexiones periódicas hacia una dirección externa.",
   "hallazgos": [
     {
       "titulo": "Ráfaga de consultas DNS a burst.example",
       "severidad": "alta",
-      "evidencia": "El cliente 10.0.0.66 realizó 30 consultas en una ventana de aproximadamente 4.8 segundos a dominios únicos bajo burst.example (por ejemplo, 0z4la5lme1.burst.example).",
-      "proximo_paso": "Revisar los registros del equipo 10.0.0.66 para identificar el proceso o aplicación que genera ráfagas de consultas a subdominios aleatorios."
+      "evidencia": "El cliente 10.0.0.66 realizó 30 consultas DNS con nombres distintos bajo el dominio burst.example en un intervalo de 4.8 segundos.",
+      "proximo_paso": "Revisar los registros del sistema operativo del equipo 10.0.0.66 para identificar qué proceso o script generó esta ráfaga de consultas."
     },
     {
       "titulo": "Posibles nombres DNS anómalos bajo tunnel.example",
       "severidad": "media",
-      "evidencia": "El cliente 10.0.0.66 generó 3 consultas con nombres largos (hasta 70 caracteres) bajo el dominio tunnel.example, conteniendo cadenas hexadecimales.",
-      "proximo_paso": "Inspeccionar las respuestas DNS y el contenido de las sesiones asociadas a este tráfico para descartar o confirmar transferencia de datos codificados."
+      "evidencia": "Se registraron 3 consultas con nombres largos (hasta 70 caracteres) y estructuras alfanuméricas complejas bajo tunnel.example desde el cliente 10.0.0.66.",
+      "proximo_paso": "Analizar el contenido y la codificación de las consultas DNS largas en los registros completos de DNS para descartar codificación de datos."
     },
     {
       "titulo": "Alta tasa de NXDOMAIN para el cliente 10.0.0.77",
       "severidad": "media",
-      "evidencia": "El cliente 10.0.0.77 registró 12 respuestas NXDOMAIN sobre un total de 15 respuestas (tasa del 80%) con 12 nombres distintos bajo el dominio .test.",
-      "proximo_paso": "Verificar la configuración de búsqueda de sufijos DNS y las aplicaciones activas en el host 10.0.0.77."
+      "evidencia": "El cliente 10.0.0.77 presentó una tasa de NXDOMAIN del 80% sobre 15 respuestas, con 12 nombres distintos como cjlldgkghfvg.test.",
+      "proximo_paso": "Verificar la configuración de red y aplicaciones instaladas en el equipo 10.0.0.77 que puedan estar intentando resolver dominios inexistentes."
     },
     {
       "titulo": "Posible escaneo de puertos de 10.0.0.99 hacia 10.0.0.20",
       "severidad": "media",
-      "evidencia": "El host 10.0.0.99 se comunicó con 40 puertos distintos en 10.0.0.20 en una ventana de 3.9 segundos, recibiendo respuesta en los puertos 22 y 80.",
-      "proximo_paso": "Analizar los logs de seguridad y de red del equipo 10.0.0.20 para corroborar si se trata de una tarea administrativa legítima o un sondeo no autorizado."
+      "evidencia": "Se detectaron conexiones a 40 puertos distintos desde 10.0.0.99 hacia 10.0.0.20 en una ventana de 3.9 segundos.",
+      "proximo_paso": "Comprobar si el equipo 10.0.0.99 ejecuta herramientas legítimas de inventario o escaneo de vulnerabilidades autorizado en ese horario."
+    },
+    {
+      "titulo": "Conexiones periódicas de 10.0.0.44 hacia 198.51.100.77:443",
+      "severidad": "baja",
+      "evidencia": "Se observaron 12 conexiones desde 10.0.0.44 hacia 198.51.100.77:443 con intervalos regulares cercanos a los 5 segundos.",
+      "proximo_paso": "Revisar los servicios o aplicaciones activos en 10.0.0.44 para determinar el propósito de las conexiones periódicas hacia la IP externa."
     }
   ],
-  "limitaciones": "Este resumen estadístico no incluye el contenido de los paquetes ni los payloads, por lo que no es posible confirmar exfiltración real de datos, ataques exitosos o compromisos de los equipos involucrados."
+  "limitaciones": "El resumen estadístico no incluye el contenido de los paquetes (payload), los certificados TLS completos ni los registros de la aplicación, por lo que no es posible confirmar el propósito exacto de las comunicaciones cifradas o el contenido exfiltrado."
 }

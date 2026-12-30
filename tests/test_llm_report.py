@@ -71,9 +71,9 @@ def test_summary_is_aggregated_only(result):
         "hallazgos_de_reglas_dns",
         "hallazgos_de_reglas_tcp",
     }
-    assert summary["captura"]["paquetes"] == 579
+    assert summary["captura"]["paquetes"] == 627
     assert len(summary["hallazgos_de_reglas_dns"]) == 3
-    assert len(summary["hallazgos_de_reglas_tcp"]) == 1
+    assert len(summary["hallazgos_de_reglas_tcp"]) == 2
     assert summary["tls"]["top_sni"][0] == {"nombre": "api.example.net", "veces": 2, "clientes": 1}
 
 
@@ -160,11 +160,12 @@ def test_no_key_uses_rule_based_report(result):
     assert report["source"] == "reglas"
     assert "LLM_API_KEY" in report["error"]
     titles = [f["titulo"] for f in report["hallazgos"]]
-    assert len(titles) == 5  # 3 reglas DNS + escaneo de puertos + pico de tráfico
+    assert len(titles) == 6  # 3 reglas DNS + escaneo + conexiones periódicas + pico de tráfico
     assert any("escaneo de puertos" in t for t in titles)
+    assert any("Conexiones periódicas" in t for t in titles)
     assert any("segundo 30" in t for t in titles)
     assert all(f["proximo_paso"] for f in report["hallazgos"])
-    assert "579 paquetes" in report["resumen"]
+    assert "627 paquetes" in report["resumen"]
     assert L.find_unhedged_claims(report) == []
 
 

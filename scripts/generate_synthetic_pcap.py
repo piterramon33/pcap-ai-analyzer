@@ -6,7 +6,7 @@ rangos de documentación (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24,
 
 El escenario base dura 60 segundos e incluye, a propósito, un caso positivo y
 uno negativo para cada regla de DNS, ClientHello de TLS con y sin SNI, un
-escaneo de puertos y un pico de tráfico en el segundo 30. Los tests usan las
+escaneo de puertos, conexiones periódicas y un pico de tráfico en el segundo 30. Los tests usan las
 constantes de este módulo como verdad de referencia.
 
 Uso (PowerShell):
@@ -93,6 +93,17 @@ SCAN_OPEN_PORTS = (22, 80)
 SCAN_START = 50.0
 SCAN_STEP = 0.1
 
+# Conexiones periódicas: BEACON_HOST abre una conexión nueva a BEACON_DST cada
+# BEACON_PERIOD segundos, con hasta ±BEACON_JITTER de variación.
+BEACON_HOST = "10.0.0.44"
+BEACON_DST = "198.51.100.77"
+BEACON_PORT = 443
+BEACON_START = 3.0
+BEACON_PERIOD = 5.0
+BEACON_JITTER = 0.15
+BEACON_COUNT = 12
+BEACON_PAYLOAD = 180
+
 _MAC = {
     CLIENT_A: "02:00:00:00:00:10",
     CLIENT_B: "02:00:00:00:00:11",
@@ -102,6 +113,7 @@ _MAC = {
     TUNNEL_HOST: "02:00:00:00:00:66",
     DGA_HOST: "02:00:00:00:00:77",
     SCANNER: "02:00:00:00:00:99",
+    BEACON_HOST: "02:00:00:00:00:44",
 }
 _GATEWAY_MAC = "02:00:00:00:00:01"
 
@@ -267,6 +279,24 @@ def build_scenario(seed: int = SEED) -> list[tuple[float, Packet]]:
                 / TCP(sport=port, dport=61000, flags=reply, ack=1),
             )
         )
+
+    # Conexiones periódicas: handshake y un registro TLS de datos, cada 5 s con variación.
+    beacon_rng = random.Random("beacon")  # generador propio: no altera el resto del escenario
+    for i in range(BEACON_COUNT):
+        t = BEACON_START + i * BEACON_PERIOD + beacon_rng.uniform(-BEACON_JITTER, BEACON_JITTER)
+        c, s, sport = BEACON_HOST, BEACON_DST, 51000 + i
+        pkts += [
+            (t, _ether(c, s) / IP(src=c, dst=s) / TCP(sport=sport, dport=BEACON_PORT, flags="S", seq=100)),
+            (t + 0.02, _ether(s, c) / IP(src=s, dst=c) / TCP(sport=BEACON_PORT, dport=sport, flags="SA", seq=700, ack=101)),
+            (t + 0.04, _ether(c, s) / IP(src=c, dst=s) / TCP(sport=sport, dport=BEACON_PORT, flags="A", seq=101, ack=701)),
+            (
+                t + 0.05,
+                _ether(c, s)
+                / IP(src=c, dst=s)
+                / TCP(sport=sport, dport=BEACON_PORT, flags="PA", seq=101, ack=701)
+                / Raw(b"\x17\x03\x03" + (BEACON_PAYLOAD - 5).to_bytes(2, "big") + b"\x00" * (BEACON_PAYLOAD - 5)),
+            ),
+        ]
 
     # ICMP echo (4 pares).
     for i in range(4):

@@ -25,9 +25,19 @@ def scan(n_ports, step=0.1, src="10.0.0.1", dst="10.0.0.2", start=0.0):
 # --- Escenario sintético ----------------------------------------------------
 
 
-def test_scenario_port_scan(scenario_pcap, synth_module):
+@pytest.fixture(scope="module")
+def scenario_findings(scenario_pcap):
     acc = accumulate(iter_packets(scenario_pcap))
-    findings = S.run_scan_rules(acc.syns)
+    assert not acc.syns.truncated
+    return S.run_scan_rules(acc.syns)
+
+
+def by_rule(findings, rule):
+    return [f for f in findings if f["rule"] == rule]
+
+
+def test_scenario_port_scan(scenario_findings, synth_module):
+    findings = by_rule(scenario_findings, "port_scan")
     assert len(findings) == 1  # las sesiones HTTPS y TLS normales no se marcan
     f = findings[0]
     ev = f["evidence"]
@@ -38,7 +48,18 @@ def test_scenario_port_scan(scenario_pcap, synth_module):
     assert ev["window_seconds"] == pytest.approx((len(synth_module.SCAN_PORTS) - 1) * synth_module.SCAN_STEP)
     assert f["severity"] == "media"
     assert f["title"].startswith("Posible escaneo de puertos")
-    assert not acc.syns.truncated
+
+
+def test_scenario_beaconing(scenario_findings, synth_module):
+    findings = by_rule(scenario_findings, "beaconing")
+    assert len(findings) == 1  # ni el escaneo ni las sesiones TLS de CLIENT_B son periódicas
+    ev = findings[0]["evidence"]
+    assert ev["source"] == synth_module.BEACON_HOST
+    assert ev["target"] == f"{synth_module.BEACON_DST}:{synth_module.BEACON_PORT}"
+    assert ev["connections"] == synth_module.BEACON_COUNT
+    assert ev["median_interval_seconds"] == pytest.approx(synth_module.BEACON_PERIOD, abs=2 * synth_module.BEACON_JITTER)
+    assert ev["regular_intervals"] == f"{synth_module.BEACON_COUNT - 1} de {synth_module.BEACON_COUNT - 1}"
+    assert findings[0]["severity"] == "baja"
 
 
 # --- Bordes de la regla --------------------------------------------------------
@@ -81,3 +102,53 @@ def test_large_scan_is_high_severity_and_examples_are_capped():
 def test_syn_acks_for_other_ports_do_not_count_as_answers():
     recs = scan(30) + [tcp(5.0, "10.0.0.2", "10.0.0.1", 9999, 61000, SYN_ACK)]
     assert S.run_scan_rules(tracker(recs))[0]["evidence"]["ports_answered"] == 0
+
+
+# --- Conexiones periódicas ------------------------------------------------------
+
+
+def beacon(times, src="10.0.0.5", dst="203.0.113.9", port=443):
+    return [tcp(t, src, dst, 50000 + i, port) for i, t in enumerate(times)]
+
+
+def beacons(findings):
+    return [f for f in findings if f["rule"] == "beaconing"]
+
+
+def test_beacon_threshold_edge():
+    assert beacons(S.run_scan_rules(tracker(beacon([i * 30.0 for i in range(S.BEACON_MIN_CONNECTIONS - 1)])))) == []
+    assert len(beacons(S.run_scan_rules(tracker(beacon([i * 30.0 for i in range(S.BEACON_MIN_CONNECTIONS)]))))) == 1
+
+
+def test_one_missed_beacon_is_still_regular():
+    times = [i * 60.0 for i in range(11) if i != 5]  # falta una conexión: un intervalo doble de 9
+    f = beacons(S.run_scan_rules(tracker(beacon(times))))[0]
+    assert f["evidence"]["regular_intervals"] == "8 de 9"
+
+
+def test_irregular_connections_are_not_periodic():
+    times = [0, 3, 20, 24, 60, 61.5, 90, 140, 145, 200]
+    assert beacons(S.run_scan_rules(tracker(beacon(times)))) == []
+
+
+def test_fast_bursts_are_not_periodic():
+    # Un navegador que abre muchas conexiones seguidas al mismo servidor.
+    assert beacons(S.run_scan_rules(tracker(beacon([i * 0.5 for i in range(30)])))) == []
+
+
+def test_retransmitted_syns_do_not_break_the_pattern():
+    recs = []
+    for i in range(10):
+        recs.append(tcp(i * 30.0, "10.0.0.5", "203.0.113.9", 50000 + i, 443))
+        recs.append(tcp(i * 30.0 + 1.0, "10.0.0.5", "203.0.113.9", 50000 + i, 443))  # retransmisión
+    f = beacons(S.run_scan_rules(tracker(recs)))[0]
+    assert f["evidence"]["connections"] == 10 and f["evidence"]["regular_intervals"] == "9 de 9"
+
+
+def test_many_beacons_are_medium_severity():
+    times = [i * 10.0 for i in range(S.BEACON_MEDIUM_CONNECTIONS)]
+    assert beacons(S.run_scan_rules(tracker(beacon(times))))[0]["severity"] == "media"
+
+
+def test_port_scan_is_not_a_beacon():
+    assert beacons(S.run_scan_rules(tracker(scan(200, step=3.0)))) == []
