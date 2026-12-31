@@ -40,6 +40,7 @@ Al modelo **solo le llega un resumen agregado en JSON**, nunca paquetes. Además
 | Informe | LLM vía API compatible con OpenAI (OpenRouter por defecto). Sin clave, o si el LLM falla, se arma un informe determinístico con las reglas, con la misma estructura. |
 | Vista | Página con tablas y dos gráficos (Chart.js): protocolos y bytes por segundo, con los picos resaltados. |
 | API | `POST /api/analyze` devuelve todo en JSON. |
+| Línea de comandos | `python -m app.cli` analiza una o varias capturas sin levantar la web: resumen en texto o JSON, y un código de salida que sirve para scripts. |
 
 **Fuera de alcance:** captura en vivo, descifrado de tráfico y detección de malware real.
 
@@ -139,6 +140,28 @@ curl.exe -F "file=@samples/synthetic.pcap" http://127.0.0.1:8000/api/analyze
 ```
 
 El generador también produce `.pcapng` (`--format pcapng`) y archivos grandes para pruebas de rendimiento (`--target-mb 50`).
+
+### Línea de comandos
+
+El mismo análisis, sin servidor. Usa la clave del `.env` si la hay; con `--no-llm` arma el informe por reglas:
+
+```powershell
+python -m app.cli samples/synthetic.pcap --no-llm
+```
+
+Varias capturas a la vez (los comodines se expanden aunque PowerShell no lo haga) y el resultado completo en JSON:
+
+```powershell
+python -m app.cli "capturas\*.pcap" --json > resultados.json
+```
+
+Para usarlo en un script, `--fail-on media` hace que el comando termine con código 1 si alguna regla marca un hallazgo de severidad media o alta:
+
+```powershell
+python -m app.cli captura.pcapng --no-llm --fail-on media; $LASTEXITCODE
+```
+
+Códigos de salida: `0` todo bien, `1` hallazgos al nivel pedido con `--fail-on`, `2` algún archivo no se pudo leer (tiene prioridad sobre el 1). Los avisos de progreso y los errores van a la salida de error, así que `--json` deja un JSON limpio. A diferencia de la web, los archivos no se borran: son tuyos. `--max-packets` cambia el tope de paquetes por archivo (3.000.000 por defecto).
 
 ## Modo demo y Docker
 
@@ -283,6 +306,7 @@ Los tests generan sus propias capturas con el script sintético (escenario deter
 - **Subida:** límite de tamaño (middleware y copia), extensión, firma, archivo vacío, captura corrupta y borrado del archivo en todos los casos, incluido un fallo inesperado.
 - **Informe:** qué se envía al modelo, limpieza de dominios y de nombres SNI, prompt, respuesta en bloque de código, errores, advertencia por afirmaciones categóricas e informe por reglas.
 - **Web:** páginas, gráficos y escape de texto controlado por el usuario.
+- **Línea de comandos:** salida en texto y en JSON, uno o varios archivos, comodines, `--fail-on` con y sin hallazgos, archivos inexistentes o inválidos, `--no-llm` con clave cargada, tope de paquetes y que ningún carácter de control llegue a la terminal.
 
 El LLM se reemplaza por un cliente falso: ningún test sale a la red, y una fixture hace fallar cualquier intento de crear un cliente real.
 
@@ -292,6 +316,7 @@ El LLM se reemplaza por un cliente falso: ningún test sale a la red, y una fixt
 pcap-ai-analyzer/
 ├── app/
 │   ├── main.py            # FastAPI: rutas HTML y API, filtros de presentación
+│   ├── cli.py             # modo línea de comandos (python -m app.cli)
 │   ├── config.py          # configuración desde .env
 │   ├── uploads.py         # middleware de tamaño, validación y copia de la subida
 │   ├── parser.py          # lectura en streaming (Scapy RawPcapReader + struct)
