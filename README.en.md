@@ -24,6 +24,7 @@ The model **only receives an aggregated JSON summary**, never packets. It is als
 | TCP | Two rules: possible port scan (a source trying to connect to many ports of the same host in a short time, with how many of them answered) and periodic connections (a source connecting to the same destination at almost regular intervals). |
 | Report | LLM through any OpenAI-compatible API (OpenRouter by default). Without a key, or if the LLM fails, a deterministic rule-based report with the same structure is shown. |
 | View | One page with tables and two Chart.js charts: protocols, and bytes per second with peaks highlighted. |
+| Download | Buttons to download the report as Markdown (to read or paste into a ticket) or the full result as JSON. The server keeps nothing: the page already carries both and the browser builds the file. |
 | API | `POST /api/analyze` returns everything as JSON. |
 | Command line | `python -m app.cli` analyzes one or more captures without starting the web app: a text or JSON summary, and an exit code meant for scripts. |
 
@@ -116,7 +117,7 @@ Start the server:
 uvicorn app.main:app --reload
 ```
 
-Open <http://127.0.0.1:8000> and upload `samples/synthetic.pcap`.
+Open <http://127.0.0.1:8000> and upload `samples/synthetic.pcap`. The buttons at the top download the report as Markdown or JSON (`informe-<capture>.md` and `.json`). In the Markdown, names taken from the capture are code spans and all other text is escaped, so a crafted domain name can't break a table or inject HTML or links.
 
 The same data as JSON:
 
@@ -291,6 +292,7 @@ Tests generate their own captures with the synthetic script (a deterministic 627
 - **Upload:** size limit (middleware and copy), extension, signature, empty file, corrupt capture, and file deletion in every case, including an unexpected crash.
 - **Report:** what is sent to the model, domain and SNI name cleaning, the prompt, replies inside code fences, errors, the categorical-claim warning and the rule-based report.
 - **Web:** pages, charts and escaping of user-controlled text.
+- **Download:** every Markdown section, the LLM report, every table row keeping its columns, names with HTML, links, pipes or control characters not getting through, the file name, and the page carrying the same JSON as the API. I tested the buttons in the browser.
 - **Command line:** text and JSON output, one or several files, wildcards, `--fail-on` with and without findings, missing or invalid files, `--no-llm` with a key set, UTF-8 `--out`, ASCII JSON on screen, the JSON shape with wildcards, an LLM report, the packet cap, and no control character reaching the terminal.
 
 The LLM is replaced by a fake client: no test touches the network, and a fixture makes any attempt to build a real client fail.
@@ -302,6 +304,7 @@ pcap-ai-analyzer/
 ├── app/
 │   ├── main.py            # FastAPI: HTML and API routes, display filters
 │   ├── cli.py             # command-line mode (python -m app.cli)
+│   ├── export.py          # downloadable Markdown report
 │   ├── config.py          # settings from .env
 │   ├── uploads.py         # size middleware, upload validation and copy
 │   ├── parser.py          # streaming reader (Scapy RawPcapReader + struct)
@@ -313,7 +316,7 @@ pcap-ai-analyzer/
 │   ├── example.py         # example analysis (/ejemplo)
 │   ├── llm_report.py      # JSON summary, prompt, validation, rule-based report
 │   ├── templates/         # base, index, report (Jinja2)
-│   └── static/            # CSS, charts.js and vendored Chart.js 4.4.1 (MIT)
+│   └── static/            # CSS, charts.js, download.js and vendored Chart.js 4.4.1 (MIT)
 ├── scripts/
 │   ├── generate_synthetic_pcap.py
 │   └── benchmark_parser.py

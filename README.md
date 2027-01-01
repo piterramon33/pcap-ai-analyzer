@@ -39,6 +39,7 @@ Al modelo **solo le llega un resumen agregado en JSON**, nunca paquetes. Además
 | TCP | Dos reglas: posible escaneo de puertos (un origen que intenta conectarse a muchos puertos de un mismo destino en poco tiempo, con cuántos contestaron) y conexiones periódicas (un origen que se conecta a un mismo destino a intervalos casi regulares). |
 | Informe | LLM vía API compatible con OpenAI (OpenRouter por defecto). Sin clave, o si el LLM falla, se arma un informe determinístico con las reglas, con la misma estructura. |
 | Vista | Página con tablas y dos gráficos (Chart.js): protocolos y bytes por segundo, con los picos resaltados. |
+| Descarga | Botones para bajar el informe en Markdown (para leerlo o pegarlo en un ticket) o el resultado completo en JSON. El servidor no guarda nada: la página ya trae los dos y el archivo se arma en el navegador. |
 | API | `POST /api/analyze` devuelve todo en JSON. |
 | Línea de comandos | `python -m app.cli` analiza una o varias capturas sin levantar la web: resumen en texto o JSON, y un código de salida que sirve para scripts. |
 
@@ -131,7 +132,7 @@ Levantá el servidor:
 uvicorn app.main:app --reload
 ```
 
-Abrí <http://127.0.0.1:8000>, subí `samples/synthetic.pcap` y vas a ver el informe.
+Abrí <http://127.0.0.1:8000>, subí `samples/synthetic.pcap` y vas a ver el informe. Arriba están los botones para descargarlo en Markdown o en JSON (`informe-<captura>.md` y `.json`). En el Markdown, los nombres que vienen de la captura van como código y el resto del texto se escapa, así un dominio armado a propósito no puede romper una tabla ni meter HTML o enlaces.
 
 La misma información en JSON:
 
@@ -306,6 +307,7 @@ Los tests generan sus propias capturas con el script sintético (escenario deter
 - **Subida:** límite de tamaño (middleware y copia), extensión, firma, archivo vacío, captura corrupta y borrado del archivo en todos los casos, incluido un fallo inesperado.
 - **Informe:** qué se envía al modelo, limpieza de dominios y de nombres SNI, prompt, respuesta en bloque de código, errores, advertencia por afirmaciones categóricas e informe por reglas.
 - **Web:** páginas, gráficos y escape de texto controlado por el usuario.
+- **Descarga:** todas las secciones del Markdown, el informe del LLM, que cada fila de tabla conserve sus columnas, que un nombre con HTML, enlaces, barras o caracteres de control no se cuele, el nombre del archivo y que la página traiga el mismo JSON que la API. Los botones los probé en el navegador.
 - **Línea de comandos:** salida en texto y en JSON, uno o varios archivos, comodines, `--fail-on` con y sin hallazgos, archivos inexistentes o inválidos, `--no-llm` con clave cargada, `--out` en UTF-8, JSON en ASCII por pantalla, la forma del JSON con comodines, el informe de un LLM, tope de paquetes y que ningún carácter de control llegue a la terminal.
 
 El LLM se reemplaza por un cliente falso: ningún test sale a la red, y una fixture hace fallar cualquier intento de crear un cliente real.
@@ -317,6 +319,7 @@ pcap-ai-analyzer/
 ├── app/
 │   ├── main.py            # FastAPI: rutas HTML y API, filtros de presentación
 │   ├── cli.py             # modo línea de comandos (python -m app.cli)
+│   ├── export.py          # informe descargable en Markdown
 │   ├── config.py          # configuración desde .env
 │   ├── uploads.py         # middleware de tamaño, validación y copia de la subida
 │   ├── parser.py          # lectura en streaming (Scapy RawPcapReader + struct)
@@ -328,7 +331,7 @@ pcap-ai-analyzer/
 │   ├── example.py         # análisis de ejemplo (/ejemplo)
 │   ├── llm_report.py      # resumen JSON, prompt, validación e informe por reglas
 │   ├── templates/         # base, index, report (Jinja2)
-│   └── static/            # CSS, charts.js y Chart.js 4.4.1 (MIT) incluido
+│   └── static/            # CSS, charts.js, download.js y Chart.js 4.4.1 (MIT) incluido
 ├── scripts/
 │   ├── generate_synthetic_pcap.py
 │   └── benchmark_parser.py

@@ -33,7 +33,11 @@
     <h1>{{ r.file.name }}</h1>
     <p class="muted">{{ r.file.format | upper }} · {{ r.file.size_bytes | human_bytes }} · analizado en {{ r.processing_seconds }} s{% if not r.example %} · el archivo ya fue borrado del servidor{% endif %}</p>
   </div>
-  <a class="btn btn-ghost" href="{{ url_for('index').path }}">Analizar otra captura</a>
+  <div class="report-actions">
+    <button type="button" class="btn btn-ghost" data-download="report-markdown" data-filename="{{ export.markdown_name }}" data-type="text/markdown" hidden>Descargar Markdown</button>
+    <button type="button" class="btn btn-ghost" data-download="report-json" data-filename="{{ export.json_name }}" data-type="application/json" hidden>Descargar JSON</button>
+    <a class="btn btn-ghost" href="{{ url_for('index').path }}">Analizar otra captura</a>
+  </div>
 </div>
 
 {% if r.example %}
@@ -180,9 +184,12 @@
 </section>
 
 <script type="application/json" id="chart-data">{{ chart_data | tojson }}</script>
+<script type="application/json" id="report-markdown">{{ export.markdown | tojson }}</script>
+<script type="application/json" id="report-json">{{ r | tojson }}</script>
 {% endblock %}
 
 {% block scripts %}
 <script src="{{ url_for('static', path='vendor/chart.umd.min.js').path }}"></script>
 <script src="{{ url_for('static', path='charts.js').path }}"></script>
+<script src="{{ url_for('static', path='download.js').path }}"></script>
 {% endblock %}

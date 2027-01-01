@@ -17,6 +17,7 @@ from app.config import PROJECT_ROOT, Settings, get_settings
 from app.demo import DemoGuard, DemoRateLimitMiddleware
 from app.dns_rules import warm_up as warm_up_dns_rules
 from app.example import example_result
+from app.export import export_filename, to_markdown
 from app.llm_report import generate_report
 from app.parser import CaptureFormatError
 from app.uploads import BodySizeLimitMiddleware, UploadError, safe_display_name, save_upload
@@ -79,6 +80,20 @@ def build_chart_data(result: dict) -> dict:
             "labels": [str(p["t"]) for p in traffic["series"]],
             "bytes": [p["bytes"] for p in traffic["series"]],
             "peak_labels": [str((p["second"] // bucket) * bucket) for p in traffic["peaks"][:3]],
+        },
+    }
+
+
+def report_context(result: dict) -> dict:
+    """Datos de la página del informe, con las versiones descargables ya armadas."""
+    name = result["file"]["name"]
+    return {
+        "r": result,
+        "chart_data": build_chart_data(result),
+        "export": {
+            "markdown": to_markdown(result),
+            "markdown_name": export_filename(name, "md"),
+            "json_name": export_filename(name, "json"),
         },
     }
 
@@ -155,7 +170,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def example(request: Request):
         result = example_result()
         return templates.TemplateResponse(
-            request, "report.html", {"r": result, "chart_data": build_chart_data(result)}
+            request, "report.html", report_context(result)
         )
 
     # `use_ai` solo se tiene en cuenta en modo demo, donde el visitante elige si su resumen sale hacia el LLM.
@@ -168,7 +183,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except CaptureFormatError as exc:
             return templates.TemplateResponse(request, "index.html", index_context(str(exc)), status_code=422)
         return templates.TemplateResponse(
-            request, "report.html", {"r": result, "chart_data": build_chart_data(result)}
+            request, "report.html", report_context(result)
         )
 
     @app.post("/api/analyze")
