@@ -149,10 +149,10 @@ El mismo análisis, sin servidor. Usa la clave del `.env` si la hay; con `--no-l
 python -m app.cli samples/synthetic.pcap --no-llm
 ```
 
-Varias capturas a la vez (los comodines se expanden aunque PowerShell no lo haga) y el resultado completo en JSON:
+Varias capturas a la vez (los comodines se expanden aunque PowerShell no lo haga), con el resultado completo en JSON guardado en un archivo. Con el LLM activado se hace una llamada por captura; para muchas, conviene `--no-llm`:
 
 ```powershell
-python -m app.cli "capturas\*.pcap" --json > resultados.json
+python -m app.cli "capturas\*.pcap" --json --out resultados.json
 ```
 
 Para usarlo en un script, `--fail-on media` hace que el comando termine con código 1 si alguna regla marca un hallazgo de severidad media o alta:
@@ -161,7 +161,7 @@ Para usarlo en un script, `--fail-on media` hace que el comando termine con cód
 python -m app.cli captura.pcapng --no-llm --fail-on media; $LASTEXITCODE
 ```
 
-Códigos de salida: `0` todo bien, `1` hallazgos al nivel pedido con `--fail-on`, `2` algún archivo no se pudo leer (tiene prioridad sobre el 1). Los avisos de progreso y los errores van a la salida de error, así que `--json` deja un JSON limpio. A diferencia de la web, los archivos no se borran: son tuyos. `--max-packets` cambia el tope de paquetes por archivo (3.000.000 por defecto).
+Códigos de salida: `0` todo bien, `1` hallazgos al nivel pedido con `--fail-on`, `2` algún archivo no se pudo leer (tiene prioridad sobre el 1). Los avisos de progreso y los errores van a la salida de error, así que `--json` deja un JSON limpio. Con un solo archivo sin comodines, el JSON es un objeto; con comodines o varios archivos, siempre una lista. `--out` escribe en UTF-8; el JSON por pantalla va en ASCII (los acentos como `\u00e1`), para que siga siendo válido aunque PowerShell lo redirija con `>`. A diferencia de la web, los archivos no se borran: son tuyos. `--max-packets` cambia el tope de paquetes por archivo (3.000.000 por defecto).
 
 ## Modo demo y Docker
 
@@ -306,7 +306,7 @@ Los tests generan sus propias capturas con el script sintético (escenario deter
 - **Subida:** límite de tamaño (middleware y copia), extensión, firma, archivo vacío, captura corrupta y borrado del archivo en todos los casos, incluido un fallo inesperado.
 - **Informe:** qué se envía al modelo, limpieza de dominios y de nombres SNI, prompt, respuesta en bloque de código, errores, advertencia por afirmaciones categóricas e informe por reglas.
 - **Web:** páginas, gráficos y escape de texto controlado por el usuario.
-- **Línea de comandos:** salida en texto y en JSON, uno o varios archivos, comodines, `--fail-on` con y sin hallazgos, archivos inexistentes o inválidos, `--no-llm` con clave cargada, tope de paquetes y que ningún carácter de control llegue a la terminal.
+- **Línea de comandos:** salida en texto y en JSON, uno o varios archivos, comodines, `--fail-on` con y sin hallazgos, archivos inexistentes o inválidos, `--no-llm` con clave cargada, `--out` en UTF-8, JSON en ASCII por pantalla, la forma del JSON con comodines, el informe de un LLM, tope de paquetes y que ningún carácter de control llegue a la terminal.
 
 El LLM se reemplaza por un cliente falso: ningún test sale a la red, y una fixture hace fallar cualquier intento de crear un cliente real.
 

@@ -124,3 +124,54 @@ def test_control_characters_never_reach_the_terminal(scenario_pcap, settings):
     result["report"]["hallazgos"][0]["evidencia"] = evil
     text = cli.format_text(result)
     assert "\x1b" not in text and "\x07" not in text
+
+
+def test_a_wildcard_always_gives_a_list(capsys, tmp_path, quiet_pcap, settings):
+    folder = tmp_path / "una"
+    folder.mkdir()
+    shutil.copy(quiet_pcap, folder / "solo.pcap")
+    _, out, _ = run(capsys, [folder / "*.pcap", "--json"], settings)
+    data = json.loads(out)
+    assert isinstance(data, list) and len(data) == 1
+
+
+def test_json_on_screen_is_ascii_only(capsys, scenario_pcap, settings):
+    # PowerShell vuelve a codificar lo que se redirige: en ASCII no se rompe ningún acento.
+    _, out, _ = run(capsys, [scenario_pcap, "--json"], settings)
+    assert out.isascii()
+    assert "Ráfaga de consultas DNS" in json.dumps(json.loads(out), ensure_ascii=False)
+
+
+def test_out_writes_utf8_json(capsys, tmp_path, scenario_pcap, settings):
+    target = tmp_path / "resultado.json"
+    code, out, err = run(capsys, [scenario_pcap, "--json", "--out", target], settings)
+    assert code == 0 and out == ""
+    assert "Resultado guardado" in err
+    raw = target.read_bytes()
+    assert "Ráfaga".encode("utf-8") in raw
+    assert json.loads(raw.decode("utf-8"))["capture"]["packets"] == 627
+
+
+def test_out_writes_utf8_text(capsys, tmp_path, scenario_pcap, quiet_pcap, settings):
+    target = tmp_path / "informe.txt"
+    _, out, _ = run(capsys, [scenario_pcap, quiet_pcap, "--out", target], settings)
+    text = target.read_text(encoding="utf-8")
+    assert out == ""
+    assert text.count("== ") == 2 and "Conexiones periódicas" in text
+
+
+def test_out_is_not_written_when_nothing_was_read(capsys, tmp_path, settings):
+    target = tmp_path / "vacio.json"
+    code, _, _ = run(capsys, [tmp_path / "no-existe.pcap", "--json", "--out", target], settings)
+    assert code == 2 and not target.exists()
+
+
+def test_text_output_with_an_llm_report(scenario_pcap, settings):
+    from app.analysis import analyze_file
+    from app.example import example_result
+
+    result = analyze_file(scenario_pcap)
+    result["report"] = example_result()["report"]  # informe real de Gemini guardado en el repo
+    text = cli.format_text(result)
+    assert "Informe (LLM · gemini-3.5-flash-lite):" in text
+    assert "Próximo paso:" in text and "Limitaciones:" in text

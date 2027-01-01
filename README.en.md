@@ -134,10 +134,10 @@ The same analysis, without a server. It uses the key in `.env` when there is one
 python -m app.cli samples/synthetic.pcap --no-llm
 ```
 
-Several captures at once (wildcards are expanded even though PowerShell does not) and the full result as JSON:
+Several captures at once (wildcards are expanded even though PowerShell does not), with the full result as JSON saved to a file. With the LLM on, each capture is one call; for many of them, use `--no-llm`:
 
 ```powershell
-python -m app.cli "captures\*.pcap" --json > results.json
+python -m app.cli "captures\*.pcap" --json --out results.json
 ```
 
 In a script, `--fail-on media` makes the command exit with code 1 when any rule flags a finding of medium or high severity:
@@ -146,7 +146,7 @@ In a script, `--fail-on media` makes the command exit with code 1 when any rule 
 python -m app.cli capture.pcapng --no-llm --fail-on media; $LASTEXITCODE
 ```
 
-Exit codes: `0` all good, `1` findings at the `--fail-on` level, `2` a file could not be read (this wins over 1). Progress notes and errors go to standard error, so `--json` leaves clean JSON. Unlike the web app, files are not deleted: they are yours. `--max-packets` changes the per-file packet cap (3,000,000 by default).
+Exit codes: `0` all good, `1` findings at the `--fail-on` level, `2` a file could not be read (this wins over 1). Progress notes and errors go to standard error, so `--json` leaves clean JSON. With one file and no wildcard the JSON is an object; with wildcards or several files it is always a list. `--out` writes UTF-8; JSON on screen is ASCII (accents as `\u00e1`), so it stays valid even when PowerShell redirects it with `>`. Unlike the web app, files are not deleted: they are yours. `--max-packets` changes the per-file packet cap (3,000,000 by default).
 
 ## Demo mode and Docker
 
@@ -291,7 +291,7 @@ Tests generate their own captures with the synthetic script (a deterministic 627
 - **Upload:** size limit (middleware and copy), extension, signature, empty file, corrupt capture, and file deletion in every case, including an unexpected crash.
 - **Report:** what is sent to the model, domain and SNI name cleaning, the prompt, replies inside code fences, errors, the categorical-claim warning and the rule-based report.
 - **Web:** pages, charts and escaping of user-controlled text.
-- **Command line:** text and JSON output, one or several files, wildcards, `--fail-on` with and without findings, missing or invalid files, `--no-llm` with a key set, the packet cap, and no control character reaching the terminal.
+- **Command line:** text and JSON output, one or several files, wildcards, `--fail-on` with and without findings, missing or invalid files, `--no-llm` with a key set, UTF-8 `--out`, ASCII JSON on screen, the JSON shape with wildcards, an LLM report, the packet cap, and no control character reaching the terminal.
 
 The LLM is replaced by a fake client: no test touches the network, and a fixture makes any attempt to build a real client fail.
 

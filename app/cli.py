@@ -3,7 +3,7 @@
 Uso (PowerShell):
     python -m app.cli captura.pcap
     python -m app.cli capturas\\*.pcap --no-llm
-    python -m app.cli captura.pcap --json > resultado.json
+    python -m app.cli capturas\\*.pcap --json --out resultados.json
     python -m app.cli captura.pcap --fail-on media
 
 Hace el mismo análisis que la web: métricas, reglas e informe (con el LLM si
@@ -108,11 +108,15 @@ def format_text(result: dict) -> str:
     return "\n".join(out)
 
 
+def _has_wildcard(pattern: str) -> bool:
+    return any(ch in pattern for ch in "*?[")
+
+
 def expand_paths(patterns: list[str]) -> list[str]:
     """Expande comodines: PowerShell no los expande al llamar a un programa externo."""
     paths: list[str] = []
     for pattern in patterns:
-        matches = sorted(glob.glob(pattern)) if any(ch in pattern for ch in "*?[") else []
+        matches = sorted(glob.glob(pattern)) if _has_wildcard(pattern) else []
         paths += matches or [pattern]
     return paths
 
@@ -123,7 +127,12 @@ def build_parser() -> argparse.ArgumentParser:
         description="Analiza capturas .pcap/.pcapng: métricas, reglas de DNS y TCP, e informe en castellano.",
     )
     parser.add_argument("captures", nargs="+", help="archivos .pcap o .pcapng (acepta comodines, por ejemplo capturas\\*.pcap)")
-    parser.add_argument("--json", action="store_true", help="imprimir el resultado completo en JSON")
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="resultado completo en JSON: un objeto si se pasó un solo archivo sin comodines; si no, una lista",
+    )
+    parser.add_argument("--out", metavar="ARCHIVO", help="escribir la salida en este archivo (UTF-8) en lugar de la pantalla")
     parser.add_argument("--no-llm", action="store_true", help="no llamar al LLM: informe basado en reglas")
     parser.add_argument(
         "--fail-on",
@@ -144,6 +153,10 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
     settings = settings or Settings()
     skip_llm = "Se pidió --no-llm: se muestra el informe basado en reglas." if args.no_llm else None
 
+    # Un objeto solo si se pidió un archivo puntual: con comodines siempre es una lista,
+    # aunque encuentren uno solo, para que un script sepa qué forma va a recibir.
+    single = len(args.captures) == 1 and not _has_wildcard(args.captures[0])
+    texts: list[str] = []
     exit_code = EXIT_OK
     results: list[dict] = []
     for raw in expand_paths(args.captures):
@@ -164,12 +177,25 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             if any(SEVERITY_RANK.get(f["severity"], 0) >= threshold for f in rule_findings(result)):
                 exit_code = EXIT_FINDINGS
         if not args.json:
-            print(format_text(result))
-            print()
+            text = format_text(result) + "\n"
+            if args.out:
+                texts.append(text)
+            else:
+                print(text)
 
     if args.json:
-        payload = results[0] if len(results) == 1 and len(args.captures) == 1 else results
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        if single:
+            payload = results[0] if results else None
+        else:
+            payload = results
+        # Por pantalla, solo ASCII: si PowerShell redirige la salida a un archivo la vuelve a
+        # codificar con la página de códigos de la consola, y los acentos llegarían rotos.
+        texts = [] if payload is None else [json.dumps(payload, ensure_ascii=not args.out, indent=2)]
+        if not args.out:
+            print(*texts)
+    if args.out and texts:
+        Path(args.out).write_text("\n".join(texts) + "\n", encoding="utf-8")
+        print(f"Resultado guardado en {args.out}", file=sys.stderr)
     return exit_code
 
 
