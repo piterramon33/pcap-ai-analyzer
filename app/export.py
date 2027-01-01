@@ -14,11 +14,18 @@ from app.llm_report import _evidence_text, _fmt_bytes, _fmt_num, _rule_findings,
 TOP_ROWS = 10
 # Caracteres que en Markdown cambian el formato, arman enlaces o HTML, o cortan una celda.
 _MD_SPECIAL = re.compile(r"([\\`*_\[\]<>|#])")
+# GitHub y otros visores convierten en enlace un http://… o www.… suelto; escapar el ":" o el "."
+# lo impide. Una dirección de correo se enlaza igual (mailto:), no hay escape que lo evite.
+_AUTOLINK_SCHEME = re.compile(r":(?=//)")
+_AUTOLINK_WWW = re.compile(r"\b(www)\.", re.IGNORECASE)
 
 
 def esc(value, max_len: int = 2_000) -> str:
-    """Texto seguro para Markdown: sin caracteres de control y con los especiales escapados."""
-    return _MD_SPECIAL.sub(r"\\\1", clean_text(value, max_len))
+    """Texto seguro para Markdown: una línea, sin caracteres de control, especiales escapados."""
+    text = clean_text(" ".join(str(value).split()), max_len)
+    text = _MD_SPECIAL.sub(r"\\\1", text)
+    text = _AUTOLINK_SCHEME.sub(r"\\:", text)
+    return _AUTOLINK_WWW.sub(r"\1\\.", text)
 
 
 def code(value, max_len: int = 200) -> str:

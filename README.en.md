@@ -117,7 +117,7 @@ Start the server:
 uvicorn app.main:app --reload
 ```
 
-Open <http://127.0.0.1:8000> and upload `samples/synthetic.pcap`. The buttons at the top download the report as Markdown or JSON (`informe-<capture>.md` and `.json`). In the Markdown, names taken from the capture are code spans and all other text is escaped, so a crafted domain name can't break a table or inject HTML or links.
+Open <http://127.0.0.1:8000> and upload `samples/synthetic.pcap`. The buttons at the top download the report as Markdown or JSON (`informe-<capture>.md` and `.json`). In the Markdown, names taken from the capture are code spans and all other text is escaped, so a crafted domain name can't break a table, inject HTML or turn into a web link (checked with GitHub's renderer). Text shaped like an email address can still become a `mailto:` link, because GitHub links it even when escaped.
 
 The same data as JSON:
 
@@ -292,7 +292,7 @@ Tests generate their own captures with the synthetic script (a deterministic 627
 - **Upload:** size limit (middleware and copy), extension, signature, empty file, corrupt capture, and file deletion in every case, including an unexpected crash.
 - **Report:** what is sent to the model, domain and SNI name cleaning, the prompt, replies inside code fences, errors, the categorical-claim warning and the rule-based report.
 - **Web:** pages, charts and escaping of user-controlled text.
-- **Download:** every Markdown section, the LLM report, every table row keeping its columns, names with HTML, links, pipes or control characters not getting through, the file name, and the page carrying the same JSON as the API. I tested the buttons in the browser.
+- **Download:** every Markdown section, the LLM report, every table row keeping its columns, names with HTML, links, web addresses, pipes or control characters not getting through, captures with no ports, empty or partial, the file name, and the page carrying the same JSON as the API. I tested the buttons in the browser.
 - **Command line:** text and JSON output, one or several files, wildcards, `--fail-on` with and without findings, missing or invalid files, `--no-llm` with a key set, UTF-8 `--out`, ASCII JSON on screen, the JSON shape with wildcards, an LLM report, the packet cap, and no control character reaching the terminal.
 
 The LLM is replaced by a fake client: no test touches the network, and a fixture makes any attempt to build a real client fail.

@@ -66,7 +66,7 @@ def test_every_table_row_keeps_its_columns(scenario_result):
 
 def test_text_from_the_capture_cannot_inject_markdown_or_html(scenario_result):
     result = copy.deepcopy(scenario_result)
-    evil = "<img src=x onerror=alert(1)>|`x`*[link](http://e.vil)\x1b[31m"
+    evil = "<img src=x onerror=alert(1)>|`x`*[link](http://e.vil) WWW.e.vil https://e.vil\x1b[31m"
     result["file"]["name"] = evil + ".pcap"
     result["dns"]["top_queries"][0]["name"] = evil
     result["tls"]["top_sni"][0]["name"] = evil
@@ -79,6 +79,9 @@ def test_text_from_the_capture_cannot_inject_markdown_or_html(scenario_result):
     prose = re.sub(r"`[^`]*`", "", md)
     assert not re.search(r"(?<!\\)[<>]", prose)
     assert not re.search(r"(?<!\\)\]\(", prose)
+    # Ni direcciones sueltas que un visor convierta en enlace.
+    assert not re.search(r"(?<!\\):(?=//)", prose)
+    assert not re.search(r"(?i)\bwww\.", prose)
     assert "\\<img src=x" in md
     for title in ("DNS", "Sitios contactados por TLS (SNI)"):
         rows = [l for l in _section(md, title).splitlines() if l.startswith("| `")]
@@ -87,7 +90,9 @@ def test_text_from_the_capture_cannot_inject_markdown_or_html(scenario_result):
 
 def test_escape_helpers():
     assert esc("a_b*c|d") == r"a\_b\*c\|d"
-    assert esc("ok\nsiguiente") == "ok?siguiente"
+    assert esc("una\nlínea  y\totra") == "una línea y otra"
+    assert esc("ok\x07") == "ok?"
+    assert esc("ver https://x.test o www.x.test") == r"ver https\://x.test o www\.x.test"
     assert code("a`b|c") == "`a'b\\|c`"
 
 
@@ -132,3 +137,25 @@ def test_example_page_offers_downloads(client):
     page = client.get("/ejemplo").text
     assert 'data-filename="informe-ejemplo-sintetico.md"' in page
     assert client.get("/static/download.js").status_code == 200
+
+
+def test_odd_captures_still_render(client, tmp_path):
+    """Sin puertos, sin DNS ni TLS, o sin paquetes: la página y el Markdown salen igual."""
+    import struct
+
+    from scapy.all import ICMP, IP, Ether, wrpcap
+
+    icmp = tmp_path / "icmp.pcap"
+    wrpcap(str(icmp), [Ether() / IP(src="10.0.0.1", dst="10.0.0.2") / ICMP()])
+    empty = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
+    for name, data in (("icmp.pcap", icmp.read_bytes()), ("vacia.pcap", empty)):
+        r = client.post("/analyze", files={"file": (name, data)})
+        assert r.status_code == 200, name
+        md = json.loads(re.search(r'id="report-markdown">(.*?)</script>', r.text, re.S).group(1))
+        assert md.startswith(f"# Informe de {name}"), name
+        assert "_No se vieron consultas DNS._" in md
+
+
+def test_partial_capture_is_flagged(scenario_pcap):
+    md = to_markdown(analyze_file(scenario_pcap, "scenario.pcap", max_packets=50))
+    assert "**Aviso:** se alcanzó el tope de paquetes" in md
